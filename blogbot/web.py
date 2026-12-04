@@ -1608,8 +1608,23 @@ def _schedule_tick():
         schedule.mark(key, "waiting", str(e))
         return
     label = dict(config.AVAILABLE_MODELS).get(used_model, used_model).split(" · ")[0]
-    schedule.mark(key, "started", f"{info['count']}편 · {info['audience']} · 첫 예약 {info['first_slot']} · {label}")
+    started = f"{info['count']}편 · {info['audience']} · 첫 예약 {info['first_slot']} · {label}"
+    schedule.mark(key, "started", started)
     print(f"[schedule] {key} 정기 자동 예약 시작 — 첫 예약 {info['first_slot']}")
+    threading.Thread(target=_schedule_watch, args=(key, started), daemon=True).start()
+
+
+def _schedule_watch(key: str, started: str):
+    """정기 예약이 끝나면 결과(완료 n/10 · 중단 사유)를 기록한다 — '시작'만 보고 성공으로 착각하지 않게."""
+    from . import autopilot, schedule
+
+    deadline = time.time() + 8 * 3600
+    time.sleep(10)
+    while time.time() < deadline and autopilot.snapshot().get("running"):
+        time.sleep(30)
+    msg = str(autopilot.snapshot().get("message") or "")
+    status = "done" if msg.startswith("완료") else "failed"
+    schedule.mark(key, status, f"{msg} ({started})"[:200])
 
 
 def _schedule_loop():
@@ -1801,7 +1816,7 @@ def api_provider_reset():
     """OpenAI·Cloudflare 오류 표시를 지운다 (충전 후 다음 호출에서 다시 판정)."""
     from . import llm_guard
     name = (request.get_json(silent=True) or {}).get("name", "")
-    if name not in ("openai", "cloudflare"):
+    if name not in ("openai", "cloudflare", "kimi"):
         return jsonify({"error": "bad name"}), 400
     llm_guard.note_provider_ok(name)
     return jsonify({"ok": True})
@@ -1859,7 +1874,7 @@ def api_config():
             "anthropic": __import__("blogbot.llm_guard", fromlist=["status"]).status(),
             "provider_status": {
                 n: __import__("blogbot.llm_guard", fromlist=["x"]).provider_status(n)
-                for n in ("openai", "cloudflare")},
+                for n in ("openai", "cloudflare", "kimi")},
             "fallback_model": config.FALLBACK_MODEL,
             "image_provider": config.IMAGE_PROVIDER,
             "image_providers": [{"id": k, "label": v} for k, v in config.IMAGE_PROVIDERS],

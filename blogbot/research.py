@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 
@@ -86,6 +87,32 @@ _COMPOSE_SYSTEM = _SYSTEM + """
 - 자료가 서로 어긋나면 그 점을 명시한다."""
 
 
+def ask_json(prompt: str, max_tokens: int = 3000, timeout: int = 120) -> str:
+    """짧은 JSON 질의 — Haiku 5.5 우선(가장 저렴), 못 쓰면 Kimi. 둘 다 실패하면 마지막 예외를 올린다.
+
+    자동 예약 소재 고르기처럼 한 번 실패하면 작업 전체가 멈추는 단계에 쓴다
+    (2026-12-03 Kimi 잔액 소진으로 계정이 정지되자 소재 고르기에서 정기 예약 3회가 통째로 중단됐다)."""
+    from . import llm_guard
+
+    err = None
+    if config.ANTHROPIC_API_KEY and llm_guard.anthropic_available():
+        try:
+            resp = anthropic.Anthropic(timeout=float(timeout), max_retries=1).messages.create(
+                model=config.CLAUDE_MODEL, max_tokens=max_tokens + 2000,
+                messages=[{"role": "user", "content": prompt + "\n\nJSON만 출력."}], **config.claude_opts())
+            text = "".join(b.text for b in resp.content if b.type == "text")
+            if text.strip():
+                return text
+        except Exception as e:
+            err = e
+            if llm_guard.is_credit_error(e):
+                llm_guard.mark_credit_out("Anthropic 크레딧 부족")
+    if config.KIMI_API_KEY and not llm_guard.provider_blocked("kimi"):
+        return _kimi_chat([{"role": "user", "content": prompt}], config.FALLBACK_MODEL,
+                          max_tokens=max_tokens, json_mode=True, timeout=timeout)
+    raise err or RuntimeError("소재 고르기에 쓸 모델이 없음 (Claude·Kimi 모두 사용 불가)")
+
+
 def _kimi_chat(messages: list, model: str, max_tokens: int = 16000,
                json_mode: bool = False, timeout: int = 180, purpose: str = None) -> str:
     """도구 없이 Kimi에 한 번 물어본다 (검색은 별도 REST API가 이미 수행)."""
@@ -113,6 +140,9 @@ def _kimi_chat(messages: list, model: str, max_tokens: int = 16000,
     if r.status_code == 400 and "content_filter" in r.text:
         raise ContentRejected("Kimi가 민감 주제로 판단해 거부")
     if r.status_code != 200:
+        from . import llm_guard
+
+        llm_guard.note_provider_error("kimi", r.status_code, r.text)   # 잔액 소진·계정 정지를 상태 표시줄에
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:150]}")
     data = r.json()
     if purpose:
@@ -343,7 +373,8 @@ def _research(article_text: str, category_ko: str, log=None) -> tuple:
         except Exception as e:
             errors.append(f"search_pro: {str(e)[:120]}")
             _note(f"  · 검색 API 조사 실패({str(e)[:70]}) — 모델 내장 검색으로 전환")
-    if config.KIMI_API_KEY:
+    # Kimi 모델 내장 $web_search는 2026-10-20 종료됐다 — 기본은 건너뛰고 바로 Haiku 웹 검색으로.
+    if config.KIMI_API_KEY and os.getenv("KIMI_LEGACY_WEB_SEARCH") == "1":
         for km in KIMI_RESEARCH_MODELS:
             if _kimi_skip_until.get(km, 0) > time.time():
                 continue

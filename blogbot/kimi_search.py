@@ -107,6 +107,10 @@ def search_pro(query: str, timeout: int = 60, days=None, sites=None, limit=None)
                           json=_body(query, days, sites, limit), timeout=timeout)
         if r.status_code != 200:
             usage_log.record("kimi_search", "search", "search_pro", ok=False, note=f"HTTP {r.status_code}")
+            if r.status_code in (402, 403):   # 403은 본문이 없다 — 실측상 잔액 소진·계정 정지 때 난다
+                from . import llm_guard
+
+                llm_guard.note_provider_error("kimi", 402, r.text or "insufficient balance (search 403)")
             return []
         r.encoding = "utf-8"
         res = r.json().get("search_results", []) or []
@@ -172,10 +176,13 @@ def gather(queries: list, min_rank: int = 2, per_query: int = 5,
     from . import usage_log
     sid = usage_log.current()
     with cf.ThreadPoolExecutor(max_workers=min(len(jobs), 6)) as pool:
-        fetched = pool.map(lambda j: usage_log.run_with(sid, search_pro, j[0], days=days, sites=j[1]), jobs)
+        # 호출당 과금이라 결과를 10건 받아도 값은 같다 — 공신력 걸러 낸 뒤 질의당 per_query건까지 채택
+        fetched = pool.map(lambda j: usage_log.run_with(sid, search_pro, j[0], days=days, sites=j[1], limit=10), jobs)
         for (query, only_sites), items in zip(jobs, fetched):
             kept = 0
-            for it in items[:per_query]:
+            for it in items:
+                if kept >= per_query:
+                    break
                 url = it.get("url", "")
                 if not url or url in seen_urls:
                     continue

@@ -20,6 +20,7 @@ from . import config
 STATE_FILE = config.ROOT / "autopilot_schedule.json"
 WINDOW_MIN = 60          # 정각에 못 시작하면(다른 자동 예약 진행 중·서버 재시작 등) 이 시간 안에서 다시 시도
 WEEKDAY_KO = "월화수목금토일"
+_HANDLED = ("started", "done", "failed", "skipped", "missed")   # 다시 시작하지 않는 상태
 
 DEFAULT = {
     "enabled": True,
@@ -105,7 +106,7 @@ def due(now: dt.datetime = None) -> tuple:
         at = _slot_dt(now.date(), hhmm)
         key = f"{now.date().isoformat()} {hhmm}"
         if at <= now < at + dt.timedelta(minutes=WINDOW_MIN) and \
-                st["runs"].get(key, {}).get("status") not in ("started", "skipped", "missed"):
+                st["runs"].get(key, {}).get("status") not in _HANDLED:
             return key, at
     return None, None
 
@@ -136,7 +137,7 @@ def next_run(now: dt.datetime = None) -> tuple:
             at = _slot_dt(day, hhmm)
             key = f"{day.isoformat()} {hhmm}"
             if at + dt.timedelta(minutes=WINDOW_MIN) <= now or \
-                    st["runs"].get(key, {}).get("status") in ("started", "skipped", "missed"):
+                    st["runs"].get(key, {}).get("status") in _HANDLED:
                 continue
             if why:
                 if why.startswith("공휴일"):

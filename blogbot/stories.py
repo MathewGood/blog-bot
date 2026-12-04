@@ -93,13 +93,11 @@ def analyze(text: str, audience: str = "women") -> dict:
     text = (text or "").strip()
     if len(text) < MIN_CHARS:
         raise ValueError(f"사연이 너무 짧습니다 ({MIN_CHARS}자 이상).")
-    if not config.KIMI_API_KEY:
-        raise RuntimeError("사연 요약에 KIMI_API_KEY가 필요합니다.")
+    if not (config.KIMI_API_KEY or config.ANTHROPIC_API_KEY):
+        raise RuntimeError("사연 요약에 쓸 모델 키가 없습니다 (ANTHROPIC_API_KEY 또는 KIMI_API_KEY).")
     cats = ", ".join(f"{k}={v}" for k, v in config.CATEGORIES.items())
     who = config.AUDIENCES.get(audience, config.AUDIENCES["women"])["label"]
-    out = research._kimi_chat(
-        [{"role": "user", "content": _PROMPT.format(cats=cats, who=who, text=text[:MAX_CHARS])}],
-        config.FALLBACK_MODEL, max_tokens=2500, json_mode=True, timeout=120)
+    out = research.ask_json(_PROMPT.format(cats=cats, who=who, text=text[:MAX_CHARS]), max_tokens=2500, timeout=120)
     m = re.search(r"\{.*\}", out, re.S)
     data = json.loads(m.group(0)) if m else {}
     reason = str(data.get("unsuitable") or "").strip()
@@ -208,14 +206,12 @@ def adapt_plan(info: dict, audience: str = "women", n: int = 8) -> str:
     """사연 뼈대 → 각색 설계도 텍스트([각색 설계]). 실패하면 빈 문자열(설계 없이 쓴다)."""
     from . import research
 
-    if not config.KIMI_API_KEY:
+    if not (config.KIMI_API_KEY or config.ANTHROPIC_API_KEY):
         return ""
     who = config.AUDIENCES.get(audience, config.AUDIENCES["women"])["label"]
     try:
-        out = research._kimi_chat(
-            [{"role": "user", "content": _PLAN_PROMPT.format(
-                who=who, n=n, summary=info["summary"], hook=info.get("hook") or "-")}],
-            config.FALLBACK_MODEL, max_tokens=3500, json_mode=True, timeout=150)
+        out = research.ask_json(_PLAN_PROMPT.format(
+            who=who, n=n, summary=info["summary"], hook=info.get("hook") or "-"), max_tokens=3500, timeout=150)
         m = re.search(r"\{.*\}", out, re.S)
         d = json.loads(m.group(0)) if m else {}
         secs = [x for x in d.get("sections", []) if isinstance(x, dict) and x.get("scene")]

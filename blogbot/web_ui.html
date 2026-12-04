@@ -713,7 +713,7 @@ async function loadStatus() {
   $("#statusBar").innerHTML =
     `<span title="${an.reason || ""}"><span class="dot ${claudeOk ? "ok" : "bad"}"></span>${claudeLabel}` +
       (an.ok === false ? ` <a href="#" onclick="recheckClaude();return false" style="font-size:11px">재확인</a>` : "") +
-    `</span>` + kimiLabel + provLabel("openai", "OpenAI") + provLabel("cloudflare", "Cloudflare") + authLabel +
+    `</span>` + kimiLabel + provLabel("openai", "OpenAI") + provLabel("cloudflare", "Cloudflare") + provLabel("kimi", "Kimi") + authLabel +
     `<span><span class="dot ${c.pexels_key ? "ok" : "bad"}"></span>이미지</span>` +
     `<span><span class="dot ${c.news_login ? "ok" : "bad"}"></span>뉴스로그인</span>` +
     `<span><span class="dot ${c.naver_blog_id ? "ok" : "bad"}"></span>네이버(${c.naver_blog_id || "미설정"})</span>` +
@@ -1024,7 +1024,7 @@ async function schedLoad() {
     (d.skip_holidays ? " · 공휴일 건너뜀" : "") +
     (d.enabled ? (d.next ? ` | 다음 실행: ${d.next}` : "") : " | 꺼져 있음") +
     ((d.skipped_holidays || []).length ? ` (건너뜀: ${d.skipped_holidays.join(", ")})` : "");
-  const label = {started: "✓ 시작", skipped: "· 건너뜀", waiting: "… 대기", missed: "⚠ 놓침"};
+  const label = {started: "▶ 진행 중", done: "✓ 완료", failed: "✗ 중단", skipped: "· 건너뜀", waiting: "… 대기", missed: "⚠ 놓침"};
   $("#schedRecent").textContent = (d.recent || []).length
     ? "최근: " + d.recent.map(r => `${r.slot.slice(5)} ${label[r.status] || r.status}${r.message ? " (" + r.message + ")" : ""}`).join(" / ")
     : "";

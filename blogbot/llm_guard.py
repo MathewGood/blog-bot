@@ -77,7 +77,7 @@ def check_and_raise(exc: Exception):
 #  - 크레딧 부족이면 쿨다운 동안 해당 엔진 호출을 건너뛰고 다음 방식으로 넘어간다.
 # ─────────────────────────────────────────────────────────────
 
-PROVIDER_LABEL = {"openai": "OpenAI", "cloudflare": "Cloudflare"}
+PROVIDER_LABEL = {"openai": "OpenAI", "cloudflare": "Cloudflare", "kimi": "Kimi"}
 _PROVIDER_COOLDOWN = {"credit": 1800, "auth": 600}   # 초
 _prov: dict = {}   # name -> {"kind": "credit"|"auth", "until": ts, "reason": str, "at": ts}
 
@@ -87,7 +87,8 @@ def classify_provider_error(status_code: int, text: str) -> str:
     t = (text or "").lower()
     if "insufficient_quota" in t or "billing_hard_limit" in t or "exceeded your current quota" in t:
         return "credit"
-    if status_code in (402, 429) and any(k in t for k in ("credit", "quota", "neurons", "allocation")):
+    if status_code in (402, 429) and any(k in t for k in ("credit", "quota", "neurons", "allocation",
+                                                           "balance", "suspended")):
         return "credit"
     if status_code in (401, 403):
         return "auth"
