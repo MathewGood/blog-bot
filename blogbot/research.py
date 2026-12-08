@@ -87,32 +87,40 @@ _COMPOSE_SYSTEM = _SYSTEM + """
 - 자료가 서로 어긋나면 그 점을 명시한다."""
 
 
+def light_order() -> tuple:
+    """가벼운 작업(소재 고르기·검색어·조사 요약)에서 Claude(Haiku)와 Gemini 중 누구를 먼저 쓸지."""
+    return ("gemini", "claude") if config.GEMINI_FIRST else ("claude", "gemini")
+
+
 def ask_json(prompt: str, max_tokens: int = 3000, timeout: int = 120) -> str:
-    """짧은 JSON 질의 — Haiku 5.5 우선(가장 저렴), 못 쓰면 Gemini, 그다음 Kimi. 둘 다 실패하면 마지막 예외를 올린다.
+    """짧은 JSON 질의 — 기본 Gemini → Haiku 5.5 → Kimi (GEMINI_FIRST=0이면 Haiku 먼저). 모두 실패하면 마지막 예외.
 
     자동 예약 소재 고르기처럼 한 번 실패하면 작업 전체가 멈추는 단계에 쓴다
     (2026-12-03 Kimi 잔액 소진으로 계정이 정지되자 소재 고르기에서 정기 예약 3회가 통째로 중단됐다)."""
     from . import llm_guard
 
     err = None
-    if config.ANTHROPIC_API_KEY and llm_guard.anthropic_available():
-        try:
-            resp = anthropic.Anthropic(timeout=float(timeout), max_retries=1).messages.create(
-                model=config.CLAUDE_MODEL, max_tokens=max_tokens + 2000,
-                messages=[{"role": "user", "content": prompt + "\n\nJSON만 출력."}], **config.claude_opts())
-            text = "".join(b.text for b in resp.content if b.type == "text")
-            if text.strip():
-                return text
-        except Exception as e:
-            err = e
-            if llm_guard.is_credit_error(e):
-                llm_guard.mark_credit_out("Anthropic 크레딧 부족")
-    if gemini.available():
-        try:
-            return gemini.chat(prompt, max_tokens=max_tokens + 2000, json_mode=True,
-                               timeout=timeout, purpose="ask")
-        except Exception as e:
-            err = e
+    for who in light_order():
+        if who == "claude":
+            if not (config.ANTHROPIC_API_KEY and llm_guard.anthropic_available()):
+                continue
+            try:
+                resp = anthropic.Anthropic(timeout=float(timeout), max_retries=1).messages.create(
+                    model=config.CLAUDE_MODEL, max_tokens=max_tokens + 2000,
+                    messages=[{"role": "user", "content": prompt + "\n\nJSON만 출력."}], **config.claude_opts())
+                text = "".join(b.text for b in resp.content if b.type == "text")
+                if text.strip():
+                    return text
+            except Exception as e:
+                err = e
+                if llm_guard.is_credit_error(e):
+                    llm_guard.mark_credit_out("Anthropic 크레딧 부족")
+        elif gemini.available():
+            try:
+                return gemini.chat(prompt, max_tokens=max_tokens + 2000, json_mode=True,
+                                   timeout=timeout, purpose="ask")
+            except Exception as e:
+                err = e
     if config.KIMI_API_KEY and not llm_guard.provider_blocked("kimi"):
         return _kimi_chat([{"role": "user", "content": prompt}], config.FALLBACK_MODEL,
                           max_tokens=max_tokens, json_mode=True, timeout=timeout)
@@ -159,9 +167,9 @@ def _kimi_chat(messages: list, model: str, max_tokens: int = 16000,
 def _make_queries(article_text: str, category_ko: str,
                   system: str = None, limit: int = 6) -> list:
     """검색어 6개 만들기 — Haiku 우선(Kimi는 한글 음절이 깨져 '보걳복지부' 같은 검색어를
-    만드는 일이 있다), 막히면 Gemini → Kimi, 그것도 안 되면 기사 첫 문장."""
+    만드는 일이 있다). 기본 Gemini → Haiku, 막히면 Kimi, 그것도 안 되면 기사 첫 문장."""
     user = f"카테고리: {category_ko}\n\n<article>\n{article_text[:3000]}\n</article>"
-    for attempt in ("claude", "gemini", "kimi"):
+    for attempt in light_order() + ("kimi",):
         try:
             if attempt == "gemini":
                 if not gemini.available():
@@ -228,11 +236,12 @@ def _research_with_search_api(article_text: str, category_ko: str, log=None) -> 
     user = (f"카테고리: {category_ko}\n\n<article>\n{article_text[:5000]}\n</article>\n\n"
             f"<sources>\n{kimi_search.sources_block(sources)}\n</sources>\n\n"
             "위 자료로 리서치 브리프를 작성하라.")
-    # 작성은 Haiku 5.5 우선(Kimi K2.6 대비 입력 1/9·출력 1/8 단가, 한글 깨짐 없음), 막히면 Gemini → Kimi
+    # 작성은 기본 Gemini 우선(크레딧 사용) → Haiku 5.5 → Kimi (Kimi는 한글 깨짐 위험이 있어 마지막)
     from . import llm_guard as _lg
-    order = ((config.CLAUDE_MODEL, config.GEMINI_MODEL, KIMI_RESEARCH_MODELS[-1])
-             if config.ANTHROPIC_API_KEY and _lg.anthropic_available()
-             else (config.GEMINI_MODEL, KIMI_RESEARCH_MODELS[-1], config.CLAUDE_MODEL))
+    _m = {"claude": config.CLAUDE_MODEL, "gemini": config.GEMINI_MODEL}
+    order = tuple(_m[w] for w in light_order()) + (KIMI_RESEARCH_MODELS[-1],)
+    if not (config.ANTHROPIC_API_KEY and _lg.anthropic_available()):
+        order = tuple(m for m in order if m != config.CLAUDE_MODEL) + (config.CLAUDE_MODEL,)
     for model in order:
         try:
             if model.startswith("gemini"):

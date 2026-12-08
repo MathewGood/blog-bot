@@ -75,6 +75,9 @@ EXAONE_REASONING_EFFORT = os.getenv("EXAONE_REASONING_EFFORT", "low")   # low | 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_THINKING = os.getenv("GEMINI_THINKING", "low")   # minimal | low | medium | high
+# 사용자 결정(2026-12-08): Google Developer Program 크레딧(월 약 $10, 2027-02-18까지)을 먼저 쓰도록
+# 소재 고르기·검색어 만들기·조사 요약은 Gemini 우선(Gemini → Haiku → Kimi). 0이면 Haiku 우선으로 되돌린다.
+GEMINI_FIRST = os.getenv("GEMINI_FIRST", "1") == "1"
 
 # 인터넷 공개 주소(Tailscale Funnel 등). 화면 안내용 — 실제 보호는 auth.py의 공개 포트 로그인이 한다.
 PUBLIC_URL = os.getenv("BLOGBOT_PUBLIC_URL", "")

@@ -132,7 +132,7 @@ OpenClaw이 글감 검색 → 기사 확보 → `inbox/`에 저장 → 생성 �
 
 | 단계 | 1순위 | 대체 | 비고 |
 |---|---|---|---|
-| 검색어 만들기·조사 브리프·소재 고르기 | Haiku 5.5 ($0.10/$0.50) | Gemini 3.5 Flash-Lite ($0.30/$2.50) → Kimi K2.6 ($0.95/$4) | Haiku를 못 쓰면 Gemini가 먼저 대신함 |
+| 검색어 만들기·조사 브리프·소재 고르기 | Gemini 3.5 Flash-Lite ($0.30/$2.50, Google Developer Program 크레딧으로 충당) | Haiku 5.5 ($0.10/$0.50) → Kimi K2.6 ($0.95/$4) | `.env`에 `GEMINI_FIRST=0`이면 Haiku 우선 |
 | 웹 검색 | Kimi Search Pro (호출당 약 $0.003) | Haiku 웹 검색 ($10/1000회) | 자동 예약 소재 검색은 6시간 캐시 |
 | 글쓰기(기본) | K-EXAONE 2.5 (무료, 약 6분) | Haiku 5.5 · effort medium (편당 약 $0.01) | EXAONE 키가 없으면 Haiku가 기본. `.env`의 `BLOG_MODEL`로 변경 |
 | EXAONE 과부하 시 | Haiku 5.5 | Kimi K2.6 | Kimi로 쓴 글만 교정 단계를 거침 |
@@ -143,7 +143,7 @@ OpenClaw이 글감 검색 → 기사 확보 → `inbox/`에 저장 → 생성 �
 `claude-*` 모델은 무엇을 넣어도 `CLAUDE_MODEL`(Haiku 5.5)로 고정됩니다. 생각(thinking)의 양은
 `CLAUDE_EFFORT_LIGHT`(기본 low)·`CLAUDE_EFFORT_WRITE`(기본 medium)로 조절합니다.
 
-Gemini는 `.env`의 `GEMINI_API_KEY`(Google AI Studio에서 발급)가 있으면 켜집니다. 모델은 `GEMINI_MODEL`
+Gemini는 `.env`의 `GEMINI_API_KEY`(Google AI Studio에서 발급)가 있으면 켜지고, 크레딧을 먼저 쓰도록 위 세 단계에서 1순위입니다. 모델은 `GEMINI_MODEL`
 (기본 `gemini-3.5-flash-lite`), 생각의 양은 `GEMINI_THINKING`(기본 low)로 바꿉니다. Google 검색 그라운딩은
 검색 제안 표시 등 약관 조건 때문에 자동 발행에는 쓰지 않고, 검색은 Kimi Search Pro가 맡습니다.
 
