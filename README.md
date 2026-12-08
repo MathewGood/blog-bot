@@ -132,16 +132,20 @@ OpenClaw이 글감 검색 → 기사 확보 → `inbox/`에 저장 → 생성 �
 
 | 단계 | 1순위 | 대체 | 비고 |
 |---|---|---|---|
-| 검색어 만들기·조사 브리프 | Haiku 5.5 ($0.10/$0.50) | Kimi K2.6 ($0.95/$4) | 브리프를 Kimi 우선에서 Haiku 우선으로 바꿈 |
+| 검색어 만들기·조사 브리프·소재 고르기 | Haiku 5.5 ($0.10/$0.50) | Gemini 3.5 Flash-Lite ($0.30/$2.50) → Kimi K2.6 ($0.95/$4) | Haiku를 못 쓰면 Gemini가 먼저 대신함 |
 | 웹 검색 | Kimi Search Pro (호출당 약 $0.003) | Haiku 웹 검색 ($10/1000회) | 자동 예약 소재 검색은 6시간 캐시 |
 | 글쓰기(기본) | K-EXAONE 2.5 (무료, 약 6분) | Haiku 5.5 · effort medium (편당 약 $0.01) | EXAONE 키가 없으면 Haiku가 기본. `.env`의 `BLOG_MODEL`로 변경 |
 | EXAONE 과부하 시 | Haiku 5.5 | Kimi K2.6 | Kimi로 쓴 글만 교정 단계를 거침 |
-| 제목·요약·표·교정·사진 고르기 | Haiku 5.5 · effort low | Kimi K2.6 | |
+| 제목·요약·표·교정·사진 고르기 | Haiku 5.5 · effort low | Gemini(검색 노출·강조 문장) → Kimi K2.6 | |
 | 사실 검증·사진 프롬프트 | Haiku 5.5 | gpt-5.6-luna | OpenAI 키 없이도 동작 |
 | 사진 | OpenAI gpt-image-2.5-flare (장당 약 $0.01, 편당 약 $0.04) | Cloudflare FLUX(무료) → 무료 스톡 | `.env`의 `IMAGE_PROVIDER`로 변경 |
 
 `claude-*` 모델은 무엇을 넣어도 `CLAUDE_MODEL`(Haiku 5.5)로 고정됩니다. 생각(thinking)의 양은
 `CLAUDE_EFFORT_LIGHT`(기본 low)·`CLAUDE_EFFORT_WRITE`(기본 medium)로 조절합니다.
+
+Gemini는 `.env`의 `GEMINI_API_KEY`(Google AI Studio에서 발급)가 있으면 켜집니다. 모델은 `GEMINI_MODEL`
+(기본 `gemini-3.5-flash-lite`), 생각의 양은 `GEMINI_THINKING`(기본 low)로 바꿉니다. Google 검색 그라운딩은
+검색 제안 표시 등 약관 조건 때문에 자동 발행에는 쓰지 않고, 검색은 Kimi Search Pro가 맡습니다.
 
 ## 판 인기글 — 발췌 + 사회적 관점 해설
 판 인기글은 각색하지 않고, 원문에서 짧은 발췌문 3~4개(닉네임·지역·연락처 등은 ○○로 가림)를 인용 블록으로 넣은 뒤

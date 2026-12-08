@@ -22,6 +22,8 @@ KEEP_DAYS = 60   # 이보다 오래된 줄은 집계 때 무시하고, 가끔 �
 # 단가 (2026-10 공식 가격표). Kimi는 계정 잔액 API로 따로 보므로 횟수만 센다.
 _CLAUDE_PRICE = {"claude-haiku-4-5": (1.00, 5.00), "claude-haiku-5-5": (0.10, 0.50)}   # $/1M (입력, 출력)
 _WEB_SEARCH_PRICE = 10.0 / 1000                       # $/회
+_GEMINI_PRICE = {"gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite": (0.25, 1.50),
+                 "gemini-3.8-flash": (0.75, 3.75)}   # $/1M (2026-12 공식, 출력에 사고 토큰 포함)
 
 PURPOSE_LABEL = {
     "queries": "검색어 만들기",
@@ -31,6 +33,9 @@ PURPOSE_LABEL = {
     "kimi_websearch": "Kimi 내장 검색 조사",
     "boost": "자료집 보강(웹 검색)",
     "fallback": "대체 조사(웹 검색)",
+    "ask": "소재 고르기·요약(JSON)",
+    "seo": "검색 노출 다듬기",
+    "highlight": "강조 문장",
 }
 
 _lock = threading.Lock()
@@ -67,7 +72,7 @@ def run_with(sid, fn, *a, **kw):
 
 def record(provider: str, purpose: str, model: str = "", ok: bool = True,
            in_tok: int = 0, out_tok: int = 0, searches: int = 0, note: str = ""):
-    """API 호출 1건. provider: 'claude' | 'kimi' | 'kimi_search'."""
+    """API 호출 1건. provider: 'claude' | 'gemini' | 'kimi' | 'kimi_search'."""
     _write({"ev": "call", "sid": getattr(_local, "sid", None), "provider": provider,
             "purpose": purpose, "model": model, "ok": bool(ok),
             "in": int(in_tok or 0), "out": int(out_tok or 0),
@@ -155,6 +160,9 @@ def stats(days: int = 7) -> dict:
             cost = claude_cost(c.get("model", ""), c.get("in", 0), c.get("out", 0), c.get("searches", 0))
             p["cost"] += cost
             claude_cost_total += cost
+        elif c["provider"] == "gemini":
+            pin, pout = _GEMINI_PRICE.get(c.get("model", ""), _GEMINI_PRICE["gemini-3.5-flash-lite"])
+            p["cost"] += (c.get("in", 0) * pin + c.get("out", 0) * pout) / 1e6
         key = f'{c["provider"]}:{c["purpose"]}'
         q = by_purpose.setdefault(key, {"provider": c["provider"], "purpose": c["purpose"],
                                         "label": PURPOSE_LABEL.get(c["purpose"], c["purpose"]),

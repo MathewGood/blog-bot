@@ -713,7 +713,7 @@ async function loadStatus() {
   $("#statusBar").innerHTML =
     `<span title="${an.reason || ""}"><span class="dot ${claudeOk ? "ok" : "bad"}"></span>${claudeLabel}` +
       (an.ok === false ? ` <a href="#" onclick="recheckClaude();return false" style="font-size:11px">재확인</a>` : "") +
-    `</span>` + kimiLabel + provLabel("openai", "OpenAI") + provLabel("cloudflare", "Cloudflare") + provLabel("kimi", "Kimi") + authLabel +
+    `</span>` + kimiLabel + provLabel("openai", "OpenAI") + provLabel("cloudflare", "Cloudflare") + provLabel("kimi", "Kimi") + provLabel("gemini", "Gemini") + authLabel +
     `<span><span class="dot ${c.pexels_key ? "ok" : "bad"}"></span>이미지</span>` +
     `<span><span class="dot ${c.news_login ? "ok" : "bad"}"></span>뉴스로그인</span>` +
     `<span><span class="dot ${c.naver_blog_id ? "ok" : "bad"}"></span>네이버(${c.naver_blog_id || "미설정"})</span>` +
@@ -787,7 +787,8 @@ async function loadUsage() {
   const cl = (bp.claude || {}).calls || 0, km = (bp.kimi || {}).calls || 0, ks = (bp.kimi_search || {}).calls || 0;
   el.textContent = `🔎 조사 7일: ${u.sessions}회 · Claude ${cl}회` +
     (u.claude_llm_share_pct != null ? `(LLM 호출의 ${u.claude_llm_share_pct}%)` : "") +
-    ` · Kimi ${km}회 · 검색 ${ks}회 · Claude 약 $${(u.claude_cost_usd || 0).toFixed(3)}`;
+    ` · Kimi ${km}회` + ((bp.gemini || {}).calls ? ` · Gemini ${bp.gemini.calls}회` : "") +
+    ` · 검색 ${ks}회 · Claude 약 $${(u.claude_cost_usd || 0).toFixed(3)}`;
 }
 function toggleUsage() {
   const u = window._usage;

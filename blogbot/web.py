@@ -1816,7 +1816,7 @@ def api_provider_reset():
     """OpenAI·Cloudflare 오류 표시를 지운다 (충전 후 다음 호출에서 다시 판정)."""
     from . import llm_guard
     name = (request.get_json(silent=True) or {}).get("name", "")
-    if name not in ("openai", "cloudflare", "kimi"):
+    if name not in ("openai", "cloudflare", "kimi", "gemini"):
         return jsonify({"error": "bad name"}), 400
     llm_guard.note_provider_ok(name)
     return jsonify({"ok": True})
@@ -1867,6 +1867,7 @@ def api_config():
             "pexels_key": bool(config.PEXELS_API_KEY),
             "kimi_key": bool(config.KIMI_API_KEY),
             "exaone_key": bool(config.EXAONE_API_KEY),
+            "gemini_key": bool(config.GEMINI_API_KEY),
             "auth": {"password_set": __import__("blogbot.auth", fromlist=["x"]).has_password(),
                      "public": __import__("blogbot.auth", fromlist=["x"]).is_public(request),
                      "public_url": config.PUBLIC_URL},
@@ -1874,7 +1875,7 @@ def api_config():
             "anthropic": __import__("blogbot.llm_guard", fromlist=["status"]).status(),
             "provider_status": {
                 n: __import__("blogbot.llm_guard", fromlist=["x"]).provider_status(n)
-                for n in ("openai", "cloudflare", "kimi")},
+                for n in ("openai", "cloudflare", "kimi", "gemini")},
             "fallback_model": config.FALLBACK_MODEL,
             "image_provider": config.IMAGE_PROVIDER,
             "image_providers": [{"id": k, "label": v} for k, v in config.IMAGE_PROVIDERS],

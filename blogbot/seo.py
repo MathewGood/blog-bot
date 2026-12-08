@@ -128,7 +128,7 @@ JSON만 출력:
 
 
 def _ask(prompt: str) -> str:
-    """Haiku(없으면 Kimi)로 JSON 응답을 받는다. 실패하면 빈 문자열."""
+    """Haiku(없으면 Gemini → Kimi)로 JSON 응답을 받는다. 실패하면 빈 문자열."""
     import anthropic
 
     from . import llm_guard
@@ -144,6 +144,10 @@ def _ask(prompt: str) -> str:
         except Exception as e:
             if llm_guard.is_credit_error(e):
                 llm_guard.mark_credit_out("Anthropic 크레딧 부족")
+    if not text:
+        from . import gemini
+
+        text = gemini.try_chat(prompt, max_tokens=6000, json_mode=True, timeout=90, purpose="seo")
     if not text and config.KIMI_API_KEY:
         from . import research
 

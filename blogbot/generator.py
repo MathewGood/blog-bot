@@ -335,6 +335,10 @@ def ensure_highlights(post: dict) -> dict:
         except Exception as e:
             if llm_guard.is_credit_error(e):
                 llm_guard.mark_credit_out("Anthropic 크레딧 부족")
+    if not text:
+        from . import gemini
+
+        text = gemini.try_chat(prompt, max_tokens=4000, json_mode=True, timeout=90, purpose="highlight")
     if not text and config.KIMI_API_KEY:
         from . import research
 

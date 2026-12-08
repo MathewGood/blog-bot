@@ -68,6 +68,14 @@ EXAONE_BASE_URL = os.getenv("EXAONE_BASE_URL", "https://api.exaone.ai/v1")
 EXAONE_MODEL = os.getenv("EXAONE_MODEL", "k-exaone_v2.5")
 EXAONE_REASONING_EFFORT = os.getenv("EXAONE_REASONING_EFFORT", "low")   # low | high | max
 
+# Gemini (Google AI Studio, Gemini Developer API) — Haiku 5.5 다음의 대체 경로.
+# 소재 고르기·검색어·조사 요약 등에서 Haiku를 못 쓸 때 Kimi보다 먼저 쓴다(Kimi는 한글 음절 깨짐·잔액 정지 이력).
+# 단가(2026-12 공식): gemini-3.5-flash-lite 입력 $0.30 / 출력 $2.50 per 1M — Haiku 5.5($0.10/$0.50)보다 비싸 1순위로는 두지 않는다.
+# Google 검색 그라운딩은 표시 의무(검색 제안 노출 등) 약관 때문에 자동 발행에는 쓰지 않는다.
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_THINKING = os.getenv("GEMINI_THINKING", "low")   # minimal | low | medium | high
+
 # 인터넷 공개 주소(Tailscale Funnel 등). 화면 안내용 — 실제 보호는 auth.py의 공개 포트 로그인이 한다.
 PUBLIC_URL = os.getenv("BLOGBOT_PUBLIC_URL", "")
 
@@ -110,6 +118,8 @@ if not KIMI_API_KEY:
         or os.getenv("MOONSHOT_API_KEY", "")
         or os.getenv("KIMI_MOONSHOT_API_KEY", "")
     )
+if not GEMINI_API_KEY:
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")
 
 # OpenAI — 블로그 사진 생성 (사용자 결정 2026-10-03: AI 생성을 기본으로)
 #  · 문단 → 이미지 프롬프트·캡션 작성: gpt-5.6-luna (텍스트 전용, 1M 토큰당 $0.2/$1.2)
