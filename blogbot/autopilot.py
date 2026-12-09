@@ -1,6 +1,6 @@
 """소재 자동 발굴 + 네이버 예약발행 파이프라인.
 
-흐름: 소재 발굴(구글 트렌드 4시간 1~20위 ∩ 다음 실시간 트렌드 80% + 뉴욕타임스 20%, 독자에 맞게 선별)
+흐름: 소재 발굴(한국 트렌드 우선 — 구글 트렌드 ∪ 다음 실시간 80% + 뉴욕타임스 20%, 독자에 맞게 선별)
       → 글·사진 생성(생산 스레드) → 네이버 '예약 발행'(발행 스레드, 기본 13분 간격 슬롯)
 
 생성과 발행을 따로 돌려 두 단계가 겹치게 한다(생성 중에 이전 글을 예약).
@@ -112,12 +112,14 @@ def _too_similar(query: str, used: list) -> bool:
 # ─────────────────────────────────────────────────────────────
 # 소재 발굴
 #  · 독자 사연 대기열은 가장 후순위 — 트렌드·NYT 글이 요청 편수에 모자랄 때만 그 부족분을 맨 끝에 채운다(2026-11-03 사용자 지정).
-#  · 트렌드 글(80%): 구글 4시간 1~20위(활성 항목만·모든 카테고리·관련성순)에서 한국 5 : 미국 3 : 일본 2.
-#    한국은 구글 1~20위와 다음 실시간 키워드의 합집합에서 고른다. 양쪽에 오른 이슈는 우선 고려(2026-11-07 사용자 지정, 이전엔 교집합 우선).
+#  · 트렌드 글(80%): 한국 트렌드를 우선 최대한 많이 확보하고, 모자란 만큼만 미국 → 일본 트렌드로 채운다(2026-12-09 사용자 지정, 이전 한국 5 : 미국 3 : 일본 2).
+#    한국 후보: 구글 4시간 활성 항목(관련성순, 40개가 안 되면 24시간 활성 항목으로 보충) ∪ 다음 실시간 키워드.
+#    양쪽에 오른 이슈는 우선 고려(2026-11-07 사용자 지정, 이전엔 교집합 우선).
 #  · NYT 글(20%): 뉴욕타임스 피드에서 고른 글감. 트렌드가 모자라면 그만큼 NYT 글을 더 골라 독자 사연보다 먼저 채운다(2026-12-09 사용자 지정).
 # ─────────────────────────────────────────────────────────────
 
-TREND_TOP = 20
+TREND_TOP = 20          # 미국·일본 후보 수
+KR_TOP = 40             # 한국 후보 수 — 4시간 목록이 모자라면 24시간 목록으로 보충
 TREND_HOURS = 4
 NYT_SHARE = 0.2
 # 소재를 고를 때 몫보다 넉넉하게 더 달라고 하는 수 — 남는 소재는 다른 나라 몫·생성 실패 대비 여분으로 쓴다(2026-12-09 사용자 지정, 이전 +2/+1)
@@ -125,9 +127,8 @@ PICK_SPARE = 4
 SRC_BOTH, SRC_GOOGLE, SRC_DAUM, SRC_NYT = "구글·다음 겹침", "구글", "다음", "NYT"
 SRC_STORY = "독자 사연"
 FOREIGN_GEOS = {"JP": "일본", "US": "미국"}
-# 트렌드 글의 나라별 비율 (2026-10-30 사용자 지정 한국 5 : 미국 3 : 일본 2)
+# 트렌드 글을 채우는 나라 순서 — 한국을 최대한 먼저, 모자라면 미국 → 일본 (2026-12-09 사용자 지정, 이전 비율 5:3:2)
 GEO_ORDER = ("KR", "US", "JP")
-GEO_SHARE = {"KR": 5, "US": 3, "JP": 2}
 GEO_LABEL = {"KR": "한국", "US": "미국", "JP": "일본"}
 SRC_FOREIGN = {g: f"구글 {n}" for g, n in FOREIGN_GEOS.items()}
 
@@ -144,16 +145,6 @@ def split_counts(n: int) -> tuple:
     """전체 n편 → (트렌드 글 수, NYT 글 수). NYT는 20%(3편 이상일 때 최소 1편)."""
     nyt = int(n * NYT_SHARE + 0.5) if n >= 3 else 0
     return n - nyt, nyt
-
-
-def split_geo(n: int) -> dict:
-    """트렌드 글 n편 → 나라별 편수(최대잔여법, 한국 5 : 미국 3 : 일본 2)."""
-    total = sum(GEO_SHARE.values())
-    raw = {g: n * GEO_SHARE[g] / total for g in GEO_ORDER}
-    out = {g: int(raw[g]) for g in GEO_ORDER}
-    for g in sorted(GEO_ORDER, key=lambda x: -(raw[x] - out[x]))[:n - sum(out.values())]:
-        out[g] += 1
-    return out
 
 
 # 소재 고르기용 '관련 뉴스 제목' 검색 결과를 잠시 재사용한다 — 자동 예약을 하루 여러 번 돌리면
@@ -181,11 +172,20 @@ def _recent_titles(query: str) -> list:
 
 
 def _trend_candidates(log, geo: str = "KR") -> list:
-    """구글 트렌드(4시간 기준) 1~20위 + 각 키워드의 관련 뉴스 제목(맥락). geo: KR | JP | US."""
+    """구글 트렌드(4시간 기준) 활성 항목 + 각 키워드의 관련 뉴스 제목(맥락). geo: KR | JP | US.
+    한국은 KR_TOP개까지 — 4시간 목록이 짧으면 24시간 활성 항목으로 보충한다."""
     from . import kimi_search, trends
 
     label = FOREIGN_GEOS.get(geo, "한국")
-    items = trends.fetch(geo, TREND_TOP, hours=TREND_HOURS)
+    items = trends.fetch(geo, KR_TOP if geo == "KR" else TREND_TOP, hours=TREND_HOURS)
+    if geo == "KR" and 0 < len(items) < KR_TOP:
+        have = {i["term"] for i in items}
+        try:
+            more = [i for i in trends.fetch(geo, KR_TOP * 2, hours=24) if i["term"] not in have]
+        except Exception:
+            more = []
+        for it in more[:KR_TOP - len(items)]:
+            items.append(dict(it, rank=len(items) + 1, day=True))
     if not items:
         if geo == "KR":
             raise RuntimeError("구글 트렌드 목록을 가져오지 못했습니다.")
@@ -193,7 +193,8 @@ def _trend_candidates(log, geo: str = "KR") -> list:
         return []
     for it in items:
         it["geo"] = geo
-    log(f"구글 트렌드({label}, {TREND_HOURS}시간) 1~{len(items)}위: " + ", ".join(f"{i['rank']}.{i['term']}" for i in items))
+    log(f"구글 트렌드({label}, {TREND_HOURS}시간" + (", 모자란 만큼 24시간" if any(i.get("day") for i in items) else "")
+        + f") 1~{len(items)}위: " + ", ".join(f"{i['rank']}.{i['term']}" for i in items))
 
     def news(it):
         if not config.KIMI_API_KEY:
@@ -274,7 +275,7 @@ def _nyt_candidates(cats: list, log, wide: bool = False) -> list:
     return [c for c in out if c["title"]]
 
 
-def _pick(cands: list, used: list, cats: list, want: int, audience: str, kind: str) -> list:
+def _pick(cands: list, used: list, cats: list, want: int, audience: str, kind: str, eager: bool = False) -> list:
     """Kimi가 독자에게 맞는 소재를 주제문으로 고른다. kind: 'trend' | 'nyt'."""
     from . import research
 
@@ -297,6 +298,9 @@ def _pick(cands: list, used: list, cats: list, want: int, audience: str, kind: s
                 "의미가 불분명한 단어.\n"
                 "고를 때: 키워드가 가리키는 이슈를 독자의 생활·일 관점의 주제문으로 바꿔라(25~50자). 뉴스 제목을 그대로 쓰지 말고 "
                 "자료 조사가 가능한 구체적 주제여야 한다.")
+        if eager:
+            head += (f"\n한국 트렌드는 **가능한 한 많이**(최대 {want}개) 골라라. 위 '건너뛸 것'이 아니라면, 키워드가 다소 가벼워 보여도 "
+                     "독자의 일·돈·생활과 이어지는 관점(비용, 일자리, 소비, 제도, 건강 등)을 찾아 주제문으로 만들어라.")
         key = "trend"
     else:
         lines = "\n".join(f"- [{c['category']}] {c['title']} — {c['summary']}" for c in cands[:120])
@@ -346,7 +350,7 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
                     only_stories: str = "") -> dict:
     """소재 발굴 → {"primary": [...n편 순서], "spare": [...실패 대비 여분]}.
 
-    트렌드 글: 구글(4시간) 1~20위에서 한국 5 : 미국 3 : 일본 2 비율. 한국은 다음 실시간과 겹친 이슈 우선, 모자라면 한국 구글 상위로
+    트렌드 글: 한국 트렌드(구글 4시간+24시간 보충 ∪ 다음 실시간)를 최대한 많이 먼저, 모자라면 미국 → 일본. 한국은 다음 실시간과 겹친 이슈 우선, 모자라면 한국 구글 상위로
     채운다(fill 인자는 호환용으로 남겨 두었고 항상 채운다). 나라 몫이 비면 다른 나라 소재로 채움.
     NYT 글: 전체의 20%.
     only_stories="pann": 트렌드·NYT 없이 판 인기글 사연 대기열에서만 고른다(2시간 자동 작성용)."""
@@ -395,56 +399,54 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
         log(f"겹치는 이슈 {len(both)}개: " + (", ".join(f"{b['rank']}위 {b['term']}↔{b['daum']}" for b in both) or "없음"))
         for b in both:
             b["geo"] = "KR"
-        foreign = []
-        for geo in FOREIGN_GEOS:
+        log(f"트렌드 글 {trend_n}편: 한국 트렌드를 최대한 많이 먼저, 모자라면 미국 → 일본 트렌드로 채움")
+        picked = {g: [] for g in GEO_ORDER}
+        # 한국: 구글 ∪ 다음 실시간(합집합)에서 고른다. 양쪽에 오른 이슈는 후보에 표시해 우선 고려하게 한다
+        both_by_rank = {b_["rank"]: b_ for b_ in both}
+        matched_daum = {b_["daum"] for b_ in both}
+        pool = [both_by_rank.get(g["rank"], g) for g in google]
+        for g in pool:
+            g["geo"] = "KR"
+        daum_only = [{"rank": d["rank"], "term": d["term"], "related": [], "news": d.get("news") or [],
+                      "geo": "KR", "daum_only": True} for d in daum if d["term"] not in matched_daum]
+        pool += daum_only
+        log(f"한국 후보 합집합 {len(pool)}개 (구글 {len(google)} + 다음 단독 {len(daum_only)}, 그중 양쪽 {len(both)})")
+        origin = {x["term"]: (SRC_DAUM if x.get("daum_only") else SRC_BOTH if x.get("daum") else SRC_GOOGLE) for x in pool}
+
+        def kr_label(t):
+            if t in origin:
+                return origin[t]
+            for k, v in origin.items():
+                if k and (k in t or t in k):
+                    return v
+            return SRC_GOOGLE
+
+        picked["KR"] = _clean(_pick(pool, used, cats, trend_n + PICK_SPARE, audience, "trend", eager=True),
+                              cats, used, seen_q, kr_label)
+        n_src = {x: sum(1 for p_ in picked["KR"] if p_["source"] == x) for x in (SRC_BOTH, SRC_GOOGLE, SRC_DAUM)}
+        log("  · 한국 소재 출처: " + ", ".join(f"{k} {v}개" for k, v in n_src.items()))
+        lack = trend_n - len(picked["KR"])
+        for geo in ("US", "JP"):                 # 한국이 모자란 만큼만 미국 → 일본 트렌드를 가져와 고른다
+            if lack <= 0:
+                break
             try:
-                foreign += _trend_candidates(log, geo)
+                cands = _trend_candidates(log, geo)
             except Exception as ex:
                 log(f"  · 구글 트렌드({FOREIGN_GEOS[geo]}) 실패({str(ex)[:50]}) — 건너뜁니다")
-        quota = split_geo(trend_n)
-        log("트렌드 글 나라별 몫: " + ", ".join(f"{GEO_LABEL[g]} {quota[g]}편" for g in GEO_ORDER))
-        picked = {g: [] for g in GEO_ORDER}
-        # 한국: 구글 1~20위 ∪ 다음 실시간(합집합)에서 고른다. 양쪽에 오른 이슈는 후보에 표시해 우선 고려하게 한다
-        if quota["KR"]:
-            both_by_rank = {b_["rank"]: b_ for b_ in both}
-            matched_daum = {b_["daum"] for b_ in both}
-            pool = [both_by_rank.get(g["rank"], g) for g in google]
-            for g in pool:
-                g["geo"] = "KR"
-            daum_only = [{"rank": d["rank"], "term": d["term"], "related": [], "news": d.get("news") or [],
-                          "geo": "KR", "daum_only": True} for d in daum if d["term"] not in matched_daum]
-            pool += daum_only
-            log(f"한국 후보 합집합 {len(pool)}개 (구글 {len(google)} + 다음 단독 {len(daum_only)}, 그중 양쪽 {len(both)})")
-            origin = {x["term"]: (SRC_DAUM if x.get("daum_only") else SRC_BOTH if x.get("daum") else SRC_GOOGLE) for x in pool}
-
-            def kr_label(t):
-                if t in origin:
-                    return origin[t]
-                for k, v in origin.items():
-                    if k and (k in t or t in k):
-                        return v
-                return SRC_GOOGLE
-
-            picked["KR"] = _clean(_pick(pool, used, cats, quota["KR"] + PICK_SPARE, audience, "trend"),
-                                  cats, used, seen_q, kr_label)
-            n_src = {x: sum(1 for p_ in picked["KR"] if p_["source"] == x) for x in (SRC_BOTH, SRC_GOOGLE, SRC_DAUM)}
-            log("  · 한국 소재 출처: " + ", ".join(f"{k} {v}개" for k, v in n_src.items()))
-        for geo in ("US", "JP"):
-            cands = [f for f in foreign if f["geo"] == geo]
-            if cands and quota[geo]:
-                picked[geo] = _clean(_pick(cands, used, cats, quota[geo] + PICK_SPARE, audience, "trend"),
+                continue
+            if cands:
+                picked[geo] = _clean(_pick(cands, used, cats, lack + 2, audience, "trend"),
                                      cats, used, seen_q, SRC_FOREIGN[geo])
+                lack -= len(picked[geo])
+        mains, room = {}, trend_n
         for g in GEO_ORDER:
-            log(f"  · {GEO_LABEL[g]} 소재 {len(picked[g])}개 선별 (몫 {quota[g]})")
-        mains = {g: picked[g][:quota[g]] for g in GEO_ORDER}
-        extras = {g: picked[g][quota[g]:] for g in GEO_ORDER}
-        lack = trend_n - sum(len(v) for v in mains.values())
-        for g in GEO_ORDER:                      # 어느 나라 몫이 비면 다른 나라의 남는 소재로 채운다
-            while lack > 0 and extras[g]:
-                mains[g].append(extras[g].pop(0))
-                lack -= 1
-        if lack > 0:
-            log(f"  · 나라별 소재가 모자라 트렌드 글이 {lack}편 부족합니다")
+            mains[g] = picked[g][:room]
+            room -= len(mains[g])
+        extras = {g: picked[g][len(mains[g]):] for g in GEO_ORDER}
+        log("  · 트렌드 소재: " + ", ".join(f"{GEO_LABEL[g]} {len(mains[g])}편" for g in GEO_ORDER)
+            + f" (한국 선별 {len(picked['KR'])}개)")
+        if room > 0:
+            log(f"  · 트렌드 소재가 모자라 {room}편 부족합니다")
         merged = []                              # 나라가 번갈아 나오도록 섞고, 분야도 번갈아 나오게 한다
         for k in range(max([len(v) for v in mains.values()] + [0])):
             merged += [mains[g][k] for g in GEO_ORDER if k < len(mains[g])]
@@ -549,7 +551,7 @@ def _run(count, categories, generate_fn, publish_fn, interval, t0, audience="wom
         if not topics and only_stories:
             raise RuntimeError("새로 쓸 판 인기글 사연이 없습니다 (이미 쓴 글·사연이 아닌 글·중복은 제외됨).")
         if not topics:
-            raise RuntimeError("조건에 맞는 소재가 없습니다 (구글 4시간 1~20위와 다음 실시간 트렌드 합집합 중 "
+            raise RuntimeError("조건에 맞는 소재가 없습니다 (구글 트렌드와 다음 실시간 트렌드 합집합 중 "
                                "독자에게 맞는 것이 없음).")
         n = len(topics)
         if n < count:

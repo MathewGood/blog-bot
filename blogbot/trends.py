@@ -1,6 +1,7 @@
 """구글 트렌드 '지금 인기 급상승' 목록 (한국). 트렌드 페이지가 쓰는 내부 데이터 요청을 사용한다.
 
-공식 API가 아니라 형식이 바뀔 수 있다. 실패하면 공개 RSS(10건)로 대신한다.
+공식 API가 아니라 형식이 바뀔 수 있다. 내부 데이터 요청이 실패하면 트렌드 페이지에 박혀 있는 같은 데이터(ds:0)를 읽고,
+그것도 실패하면 공개 RSS(10건)로 대신한다. (2026-12 무렵 내부 요청이 빈 응답을 돌려줘 RSS 10건만 쓰이고 있었다 — 12/09 확인)
 기준은 트렌드 페이지의 '대한민국 · 지난 N시간 · 모든 카테고리 · 활성 항목만 · 관련성 기준'(2026-10-29 사용자 지정).
 순서는 페이지에 표시되는 순서(관련성순) 그대로이며, 이미 끝난 트렌드는 빼고 1위부터 limit위까지 돌려준다.
 """
@@ -17,10 +18,14 @@ _UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/5
 
 def fetch(geo: str = "KR", limit: int = 20, hours: int = 24, active_only: bool = True) -> list:
     """[{rank, term, volume, started, related}] — 1위부터 limit위까지."""
-    try:
-        items = _fetch_rpc(geo, hours, active_only)
-    except Exception:
-        items = []
+    items = []
+    for fn in (_fetch_rpc, _fetch_page):
+        try:
+            items = fn(geo, hours, active_only)
+        except Exception:
+            items = []
+        if items:
+            break
     if not items:
         items = _fetch_rss(geo)
     return [dict(it, rank=i + 1) for i, it in enumerate(items[:limit])]
@@ -37,16 +42,31 @@ def _fetch_rpc(geo: str, hours: int, active_only: bool = True) -> list:
     for line in r.text.splitlines():
         if '"wrb.fr"' not in line:
             continue
-        rows = json.loads(json.loads(line)[0][2])[1]
-        out = []
-        for it in rows:
-            if active_only and it[4]:  # it[4]: 종료 시각 — 값이 있으면 이미 끝난 트렌드
-                continue
-            started = (it[3] or [None])[0]
-            out.append({"term": it[0], "volume": it[6] or 0, "started": started,
-                        "related": [x for x in (it[9] or []) if x != it[0]][:4]})
-        return out
+        payload = json.loads(line)[0][2]
+        return _rows(json.loads(payload)[1], active_only) if payload else []
     return []
+
+
+def _fetch_page(geo: str, hours: int, active_only: bool = True) -> list:
+    """트렌드 페이지 HTML 안의 AF_initDataCallback(ds:0) — 내부 요청과 같은 행 형식."""
+    import re
+
+    r = requests.get("https://trends.google.com/trending",
+                     params={"geo": geo, "hours": hours, "hl": "ko"}, headers=_UA, timeout=20)
+    r.raise_for_status()
+    m = re.search(r"AF_initDataCallback\(\{key: 'ds:0', hash: '\d+', data:(.*?), sideChannel: \{\}\}\);", r.text, re.S)
+    return _rows(json.loads(m.group(1))[1], active_only) if m else []
+
+
+def _rows(rows: list, active_only: bool) -> list:
+    out = []
+    for it in rows or []:
+        if active_only and it[4]:  # it[4]: 종료 시각 — 값이 있으면 이미 끝난 트렌드
+            continue
+        started = (it[3] or [None])[0]
+        out.append({"term": it[0], "volume": it[6] or 0, "started": started,
+                    "related": [x for x in (it[9] or []) if x != it[0]][:4]})
+    return out
 
 
 def _fetch_rss(geo: str) -> list:
