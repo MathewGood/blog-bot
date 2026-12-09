@@ -114,7 +114,7 @@ def _too_similar(query: str, used: list) -> bool:
 #  · 독자 사연 대기열은 가장 후순위 — 트렌드·NYT 글이 요청 편수에 모자랄 때만 그 부족분을 맨 끝에 채운다(2026-11-03 사용자 지정).
 #  · 트렌드 글(80%): 구글 4시간 1~20위(활성 항목만·모든 카테고리·관련성순)에서 한국 5 : 미국 3 : 일본 2.
 #    한국은 구글 1~20위와 다음 실시간 키워드의 합집합에서 고른다. 양쪽에 오른 이슈는 우선 고려(2026-11-07 사용자 지정, 이전엔 교집합 우선).
-#  · NYT 글(20%): 뉴욕타임스 피드에서 고른 글감
+#  · NYT 글(20%): 뉴욕타임스 피드에서 고른 글감. 트렌드·NYT·독자 사연을 합쳐도 요청 편수에 모자라면 NYT 글을 더 골라 채운다(2026-12-09 사용자 지정).
 # ─────────────────────────────────────────────────────────────
 
 TREND_TOP = 20
@@ -256,14 +256,15 @@ def _find_overlap(google: list, daum: list, log) -> list:
     return [dict(g, daum=hit[g["rank"]]) for g in google if g["rank"] in hit]
 
 
-def _nyt_candidates(cats: list, log) -> list:
+def _nyt_candidates(cats: list, log, wide: bool = False) -> list:
+    """NYT 피드 헤드라인. wide=True면 편수 부족분까지 채우려고 분야별 피드 전부·피드당 12건으로 넓힌다."""
     import feedparser
 
     out = []
     for cat in cats:
-        for feed_url in config.NYT_FEEDS.get(cat, [])[:2]:
+        for feed_url in config.NYT_FEEDS.get(cat, [])[:(None if wide else 2)]:
             try:
-                for e in feedparser.parse(feed_url).entries[:6]:
+                for e in feedparser.parse(feed_url).entries[:(12 if wide else 6)]:
                     out.append({"category": cat, "title": e.get("title", ""),
                                 "summary": re.sub(r"<[^>]+>", "", e.get("summary", ""))[:200]})
             except Exception as ex:
@@ -296,7 +297,7 @@ def _pick(cands: list, used: list, cats: list, want: int, audience: str, kind: s
                 "자료 조사가 가능한 구체적 주제여야 한다.")
         key = "trend"
     else:
-        lines = "\n".join(f"- [{c['category']}] {c['title']} — {c['summary']}" for c in cands[:60])
+        lines = "\n".join(f"- [{c['category']}] {c['title']} — {c['summary']}" for c in cands[:120])
         head = (f"아래는 뉴욕타임스 최근 기사 헤드라인이다. 한국 독자에게 의미 있는 글감 {want}개를 골라라. "
                 "기사를 번역하지 말고 한국 독자 관점의 주제문(25~50자)으로 다시 써라. 정치 편향·투자 종목 권유는 피하라. "
                 "자료 조사가 가능한 구체적 주제여야 한다.")
@@ -447,10 +448,15 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
             merged += [mains[g][k] for g in GEO_ORDER if k < len(mains[g])]
         trend_items = _interleave(merged, cats) + [it for g in GEO_ORDER for it in extras[g]]
 
+    # 트렌드 + NYT 몫 + 독자 사연으로도 요청 편수에 모자라면 그만큼 NYT 글을 더 고른다(2026-12-09 사용자 지정)
+    nyt_extra = max(0, n - min(len(trend_items), trend_n) - nyt_n - len(queue))
+    if nyt_extra:
+        log(f"  · 트렌드·독자 사연으로 {nyt_extra}편이 모자라 NYT 글을 {nyt_n}편 → {nyt_n + nyt_extra}편으로 늘려 고릅니다")
     nyt_items = []
-    if nyt_n:
+    if nyt_n or nyt_extra:
         try:
-            nyt_items = _clean(_pick(_nyt_candidates(cats, log), used, cats, nyt_n + 1, audience, "nyt"),
+            nyt_items = _clean(_pick(_nyt_candidates(cats, log, wide=bool(nyt_extra)), used, cats,
+                                     nyt_n + nyt_extra + 1, audience, "nyt"),
                                cats, used, seen_q, SRC_NYT)
         except Exception as ex:
             log(f"  · NYT 소재 선별 실패({str(ex)[:70]}) — NYT 글은 건너뜁니다")
@@ -462,8 +468,11 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
     for j, it in enumerate(n_main):        # NYT 글은 중간중간 고르게 끼워 넣는다
         primary.insert(min(len(primary), int(round((j + 1) * total / (len(n_main) + 1)))), it)
     story_items = story_items_for(max(0, n - len(primary)))   # 트렌드·NYT가 모자란 만큼만 사연으로 채운다
-    primary += story_items                 # 독자 사연은 가장 후순위 — 맨 끝에 배치
-    log(f"소재 확정: 독자 사연 {len(story_items)}개 + 트렌드 {len(t_main)}개 + NYT {len(n_main)}개 (요청 {n}편)")
+    n_fill = n_spare[:max(0, n - len(primary) - len(story_items))]   # 그래도 모자라면 NYT 글로 채운다
+    n_spare = n_spare[len(n_fill):]
+    primary += n_fill + story_items        # 독자 사연은 가장 후순위 — 맨 끝에 배치
+    log(f"소재 확정: 독자 사연 {len(story_items)}개 + 트렌드 {len(t_main)}개 + NYT {len(n_main) + len(n_fill)}개"
+        + (f"(부족분 {len(n_fill)}편 포함)" if n_fill else "") + f" (요청 {n}편)")
     return {"primary": primary, "spare": t_spare + n_spare}
 
 
