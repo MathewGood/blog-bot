@@ -9,6 +9,9 @@ Haiku 5.5 다음의 대체 경로로 쓴다 (Haiku → Gemini → Kimi).
 
 from __future__ import annotations
 
+import json
+import re
+
 import requests
 
 from . import config, usage_log
@@ -18,6 +21,81 @@ API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateC
 
 class GeminiBlocked(RuntimeError):
     """Gemini가 안전 필터 등으로 답을 내지 않음."""
+
+
+class GeminiBadJSON(RuntimeError):
+    """JSON 모드인데 요청한 형식과 다르게 답함 (호출측은 다음 모델로 넘어간다)."""
+
+
+def _template(hint: str) -> str:
+    """프롬프트의 마지막 'JSON만 출력' 뒤 형식 예시 {…}를 괄호 짝을 맞춰 잘라낸다."""
+    i = hint.rfind("JSON만 출력")
+    if i < 0:
+        return ""
+    j = hint.find("{", i)
+    if j < 0:
+        return ""
+    depth = 0
+    for k in range(j, len(hint)):
+        if hint[k] == "{":
+            depth += 1
+        elif hint[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return hint[j:k + 1]
+    return ""
+
+
+def normalize_json(text: str, hint: str) -> str:
+    """Gemini JSON 응답을 요청 형식에 맞춘다 (2026-12-09 정기 예약 중단 원인).
+
+    Gemini 3.5 Flash-Lite는 JSON 모드에서도 가끔 {"topics":[…]} 대신 배열 […]만 보내거나,
+    필드 이름을 틀린다(query 자리에 trend를 두 번 쓰는 식). 호출측은 \\{.*\\} 정규식으로 꺼내므로
+    배열이 오면 'Extra data' 오류로 작업 전체가 멈췄다.
+    - 배열만 왔으면 형식 예시의 첫 키로 감싼다(한 개짜리 배열에 객체 하나면 그 객체를 쓴다).
+    - 형식 예시의 최상위 키가 없거나, 목록 항목 절반 이상이 필수 키를 빠뜨렸으면 GeminiBadJSON.
+    """
+    try:
+        obj = json.loads(text)
+    except Exception:
+        m = re.search(r"[\[{].*[\]}]", text, re.S)
+        try:
+            obj = json.loads(m.group(0)) if m else None
+        except Exception:
+            obj = None
+        if obj is None:
+            raise GeminiBadJSON("JSON 해석 실패")
+    tpl = _template(hint)
+    top = re.match(r'\{\s*"(\w+)"\s*:\s*(\[)?', tpl) if tpl else None
+    if isinstance(obj, list):
+        if top and top.group(2):
+            obj = {top.group(1): obj}
+        elif len(obj) == 1 and isinstance(obj[0], dict):
+            obj = obj[0]
+        else:
+            raise GeminiBadJSON("요청은 객체인데 배열로 답함")
+    if not isinstance(obj, dict):
+        raise GeminiBadJSON("JSON 객체가 아님")
+    if top and not top.group(2):
+        # 객체 형식: 빈 값인 선택 키(unsuitable 등)는 빠질 수 있으니, 예시의 키가 하나라도 있으면 통과
+        keys = set(re.findall(r'"(\w+)"\s*:', tpl))
+        if keys and not keys & set(obj):
+            raise GeminiBadJSON("형식 예시의 키가 하나도 없음")
+    elif top:
+        key = top.group(1)
+        if key not in obj:
+            raise GeminiBadJSON(f"'{key}' 키 없음")
+        if isinstance(obj[key], list):
+            # 목록 항목의 필수 키(형식 예시 첫 항목의 키들)
+            inner = re.search(r"\[\s*\{(.*?)\}", tpl[top.end() - 1:], re.S)
+            need = set(re.findall(r'"(\w+)"\s*:', inner.group(1))) if inner else set()
+            items = obj[key]
+            if need and items:
+                good = [x for x in items if isinstance(x, dict) and need <= set(x)]
+                if len(good) * 2 < len(items):
+                    raise GeminiBadJSON(f"항목 {len(items)}개 중 {len(items) - len(good)}개가 필수 키 누락")
+                obj[key] = good
+    return json.dumps(obj, ensure_ascii=False)
 
 
 def available() -> bool:
@@ -68,6 +146,8 @@ def chat(prompt: str, system: str = "", max_tokens: int = 4000, json_mode: bool 
     if not text:
         raise GeminiBlocked(f"Gemini 빈 응답 ({cands[0].get('finishReason', '')})")
     llm_guard.note_provider_ok("gemini")
+    if json_mode:
+        text = normalize_json(text, (system or "") + "\n" + prompt)
     return text
 
 
