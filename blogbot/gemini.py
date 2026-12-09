@@ -68,7 +68,9 @@ def normalize_json(text: str, hint: str) -> str:
     tpl = _template(hint)
     top = re.match(r'\{\s*"(\w+)"\s*:\s*(\[)?', tpl) if tpl else None
     if isinstance(obj, list):
-        if top and top.group(2):
+        if top and len(obj) == 1 and isinstance(obj[0], dict) and top.group(1) in obj[0]:
+            obj = obj[0]  # [{"items":[…]}]처럼 올바른 객체를 배열로 한 번 더 감싼 경우
+        elif top and top.group(2):
             obj = {top.group(1): obj}
         elif len(obj) == 1 and isinstance(obj[0], dict):
             obj = obj[0]

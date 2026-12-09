@@ -244,7 +244,7 @@ def _find_overlap(google: list, daum: list, log) -> list:
                 "확실하지 않으면 제외하라. 없으면 빈 배열.\n\n"
                 f"[구글]\n{g_lines}\n\n[다음]\n{d_lines}\n\n"
                 'JSON만 출력: {"matches":[{"google_rank":숫자,"daum":"다음 키워드","reason":"같은 뉴스 한 줄"}]}'),
-                max_tokens=1500, timeout=90)
+                max_tokens=1500, timeout=90, haiku_first=True)
             m = re.search(r"\{.*\}", text, re.S)
             terms = {d["term"] for d in daum}
             for x in (json.loads(m.group(0)).get("matches", []) if m else []):
@@ -307,7 +307,7 @@ def _pick(cands: list, used: list, cats: list, want: int, audience: str, kind: s
         f"분야 키: {cat_names}.\n\n[후보]\n{lines}\n\n[이미 쓴 글]\n" + "\n".join(f"- {t}" for t in used[:40]) +
         '\n\nJSON만 출력: {"topics":[{"trend":"원래 키워드 또는 기사 제목","category":"분야키","query":"주제문",'
         '"angle":"돈과 자본의 흐름 관점 한 줄(누가 얻고 누가 지불하나, 돈이 어디로 가는가)"}]}')
-    text = research.ask_json(prompt, max_tokens=3000, timeout=120)
+    text = research.ask_json(prompt, max_tokens=3000, timeout=120, haiku_first=True)
     m = re.search(r"\{.*\}", text, re.S)
     data = json.loads(m.group(0)) if m else {}
     return [t for t in data.get("topics", []) if isinstance(t, dict)]

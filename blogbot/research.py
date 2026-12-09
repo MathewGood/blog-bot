@@ -92,15 +92,18 @@ def light_order() -> tuple:
     return ("gemini", "claude") if config.GEMINI_FIRST else ("claude", "gemini")
 
 
-def ask_json(prompt: str, max_tokens: int = 3000, timeout: int = 120) -> str:
+def ask_json(prompt: str, max_tokens: int = 3000, timeout: int = 120, haiku_first: bool = False) -> str:
     """짧은 JSON 질의 — 기본 Gemini → Haiku 5.5 → Kimi (GEMINI_FIRST=0이면 Haiku 먼저). 모두 실패하면 마지막 예외.
+
+    haiku_first=True면 설정과 상관없이 Haiku → Gemini → Kimi. 자동 예약 소재 고르기에 쓴다
+    (2026-12-09 Gemini로 바꾼 뒤 고르는 편수가 줄어 사용자 결정으로 소재 고르기만 Haiku로 되돌림).
 
     자동 예약 소재 고르기처럼 한 번 실패하면 작업 전체가 멈추는 단계에 쓴다
     (2026-12-03 Kimi 잔액 소진으로 계정이 정지되자 소재 고르기에서 정기 예약 3회가 통째로 중단됐다)."""
     from . import llm_guard
 
     err = None
-    for who in light_order():
+    for who in (("claude", "gemini") if haiku_first else light_order()):
         if who == "claude":
             if not (config.ANTHROPIC_API_KEY and llm_guard.anthropic_available()):
                 continue

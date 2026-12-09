@@ -132,7 +132,8 @@ OpenClaw이 글감 검색 → 기사 확보 → `inbox/`에 저장 → 생성 �
 
 | 단계 | 1순위 | 대체 | 비고 |
 |---|---|---|---|
-| 검색어 만들기·조사 브리프·소재 고르기 | Gemini 3.5 Flash-Lite ($0.30/$2.50, Google Developer Program 크레딧으로 충당) | Haiku 5.5 ($0.10/$0.50) → Kimi K2.6 ($0.95/$4) | `.env`에 `GEMINI_FIRST=0`이면 Haiku 우선 |
+| 검색어 만들기·조사 브리프·사연 요약 | Gemini 3.5 Flash-Lite ($0.30/$2.50, Google Developer Program 크레딧으로 충당) | Haiku 5.5 ($0.10/$0.50) → Kimi K2.6 ($0.95/$4) | `.env`에 `GEMINI_FIRST=0`이면 Haiku 우선 |
+| 자동 예약 소재 고르기 | Haiku 5.5 | Gemini 3.5 Flash-Lite → Kimi K2.6 | Gemini로 고르면 편수가 줄어 Haiku로 고정 (2026-12-09) |
 | 웹 검색 | Kimi Search Pro (호출당 약 $0.003) | Haiku 웹 검색 ($10/1000회) | 자동 예약 소재 검색은 6시간 캐시 |
 | 글쓰기(기본) | K-EXAONE 2.5 (무료, 약 6분) | Haiku 5.5 · effort medium (편당 약 $0.01) | EXAONE 키가 없으면 Haiku가 기본. `.env`의 `BLOG_MODEL`로 변경 |
 | EXAONE 과부하 시 | Haiku 5.5 | Kimi K2.6 | Kimi로 쓴 글만 교정 단계를 거침 |
