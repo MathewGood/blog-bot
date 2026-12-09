@@ -114,12 +114,14 @@ def _too_similar(query: str, used: list) -> bool:
 #  · 독자 사연 대기열은 가장 후순위 — 트렌드·NYT 글이 요청 편수에 모자랄 때만 그 부족분을 맨 끝에 채운다(2026-11-03 사용자 지정).
 #  · 트렌드 글(80%): 구글 4시간 1~20위(활성 항목만·모든 카테고리·관련성순)에서 한국 5 : 미국 3 : 일본 2.
 #    한국은 구글 1~20위와 다음 실시간 키워드의 합집합에서 고른다. 양쪽에 오른 이슈는 우선 고려(2026-11-07 사용자 지정, 이전엔 교집합 우선).
-#  · NYT 글(20%): 뉴욕타임스 피드에서 고른 글감. 트렌드·NYT·독자 사연을 합쳐도 요청 편수에 모자라면 NYT 글을 더 골라 채운다(2026-12-09 사용자 지정).
+#  · NYT 글(20%): 뉴욕타임스 피드에서 고른 글감. 트렌드가 모자라면 그만큼 NYT 글을 더 골라 독자 사연보다 먼저 채운다(2026-12-09 사용자 지정).
 # ─────────────────────────────────────────────────────────────
 
 TREND_TOP = 20
 TREND_HOURS = 4
 NYT_SHARE = 0.2
+# 소재를 고를 때 몫보다 넉넉하게 더 달라고 하는 수 — 남는 소재는 다른 나라 몫·생성 실패 대비 여분으로 쓴다(2026-12-09 사용자 지정, 이전 +2/+1)
+PICK_SPARE = 4
 SRC_BOTH, SRC_GOOGLE, SRC_DAUM, SRC_NYT = "구글·다음 겹침", "구글", "다음", "NYT"
 SRC_STORY = "독자 사연"
 FOREIGN_GEOS = {"JP": "일본", "US": "미국"}
@@ -257,7 +259,7 @@ def _find_overlap(google: list, daum: list, log) -> list:
 
 
 def _nyt_candidates(cats: list, log, wide: bool = False) -> list:
-    """NYT 피드 헤드라인. wide=True면 편수 부족분까지 채우려고 분야별 피드 전부·피드당 12건으로 넓힌다."""
+    """NYT 피드 헤드라인. wide=True(자동 예약 기본)면 분야별 피드 전부·피드당 12건으로 넓혀 넉넉히 고른다."""
     import feedparser
 
     out = []
@@ -382,7 +384,7 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
         log(f"독자: {config.AUDIENCES[audience]['label']} | 판 인기글 사연 {len(items)}편 (트렌드·NYT 제외)")
         return {"primary": items[:n], "spare": []}
     log(f"독자: {config.AUDIENCES[audience]['label']} | 트렌드 글 {trend_n}편 + NYT 글 {nyt_n}편 "
-        f"(모자라면 독자 사연 {len(queue)}편 대기 중에서 채움)")
+        f"(트렌드가 모자라면 NYT 글로, 그래도 모자라면 독자 사연 {len(queue)}편 대기 중에서 채움)")
 
     trend_items = []
     if trend_n:
@@ -423,14 +425,14 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
                         return v
                 return SRC_GOOGLE
 
-            picked["KR"] = _clean(_pick(pool, used, cats, quota["KR"] + 2, audience, "trend"),
+            picked["KR"] = _clean(_pick(pool, used, cats, quota["KR"] + PICK_SPARE, audience, "trend"),
                                   cats, used, seen_q, kr_label)
             n_src = {x: sum(1 for p_ in picked["KR"] if p_["source"] == x) for x in (SRC_BOTH, SRC_GOOGLE, SRC_DAUM)}
             log("  · 한국 소재 출처: " + ", ".join(f"{k} {v}개" for k, v in n_src.items()))
         for geo in ("US", "JP"):
             cands = [f for f in foreign if f["geo"] == geo]
             if cands and quota[geo]:
-                picked[geo] = _clean(_pick(cands, used, cats, quota[geo] + 2, audience, "trend"),
+                picked[geo] = _clean(_pick(cands, used, cats, quota[geo] + PICK_SPARE, audience, "trend"),
                                      cats, used, seen_q, SRC_FOREIGN[geo])
         for g in GEO_ORDER:
             log(f"  · {GEO_LABEL[g]} 소재 {len(picked[g])}개 선별 (몫 {quota[g]})")
@@ -448,15 +450,15 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
             merged += [mains[g][k] for g in GEO_ORDER if k < len(mains[g])]
         trend_items = _interleave(merged, cats) + [it for g in GEO_ORDER for it in extras[g]]
 
-    # 트렌드 + NYT 몫 + 독자 사연으로도 요청 편수에 모자라면 그만큼 NYT 글을 더 고른다(2026-12-09 사용자 지정)
-    nyt_extra = max(0, n - min(len(trend_items), trend_n) - nyt_n - len(queue))
+    # 트렌드가 모자라면 그만큼 NYT 글을 더 고른다 — 독자 사연보다 먼저 채운다(2026-12-09 사용자 지정)
+    nyt_extra = max(0, n - min(len(trend_items), trend_n) - nyt_n)
     if nyt_extra:
-        log(f"  · 트렌드·독자 사연으로 {nyt_extra}편이 모자라 NYT 글을 {nyt_n}편 → {nyt_n + nyt_extra}편으로 늘려 고릅니다")
+        log(f"  · 트렌드가 {nyt_extra}편 모자라 NYT 글을 {nyt_n}편 → {nyt_n + nyt_extra}편으로 늘려 고릅니다")
     nyt_items = []
     if nyt_n or nyt_extra:
         try:
-            nyt_items = _clean(_pick(_nyt_candidates(cats, log, wide=bool(nyt_extra)), used, cats,
-                                     nyt_n + nyt_extra + 1, audience, "nyt"),
+            nyt_items = _clean(_pick(_nyt_candidates(cats, log, wide=True), used, cats,
+                                     nyt_n + nyt_extra + PICK_SPARE, audience, "nyt"),
                                cats, used, seen_q, SRC_NYT)
         except Exception as ex:
             log(f"  · NYT 소재 선별 실패({str(ex)[:70]}) — NYT 글은 건너뜁니다")
@@ -467,10 +469,11 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
     total = len(primary) + len(n_main)
     for j, it in enumerate(n_main):        # NYT 글은 중간중간 고르게 끼워 넣는다
         primary.insert(min(len(primary), int(round((j + 1) * total / (len(n_main) + 1)))), it)
-    story_items = story_items_for(max(0, n - len(primary)))   # 트렌드·NYT가 모자란 만큼만 사연으로 채운다
-    n_fill = n_spare[:max(0, n - len(primary) - len(story_items))]   # 그래도 모자라면 NYT 글로 채운다
+    n_fill = n_spare[:max(0, n - len(primary))]   # 트렌드가 모자란 만큼 NYT 글로 먼저 채운다
     n_spare = n_spare[len(n_fill):]
-    primary += n_fill + story_items        # 독자 사연은 가장 후순위 — 맨 끝에 배치
+    primary += n_fill
+    story_items = story_items_for(max(0, n - len(primary)))   # 그래도 모자란 만큼만 사연으로 채운다
+    primary += story_items                 # 독자 사연은 가장 후순위 — 맨 끝에 배치
     log(f"소재 확정: 독자 사연 {len(story_items)}개 + 트렌드 {len(t_main)}개 + NYT {len(n_main) + len(n_fill)}개"
         + (f"(부족분 {len(n_fill)}편 포함)" if n_fill else "") + f" (요청 {n}편)")
     return {"primary": primary, "spare": t_spare + n_spare}
