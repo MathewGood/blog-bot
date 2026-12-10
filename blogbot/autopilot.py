@@ -153,8 +153,37 @@ _TITLE_CACHE: dict = {}
 _TITLE_TTL = 6 * 3600
 
 
+def _kimi_ok() -> bool:
+    from . import llm_guard
+
+    return bool(config.KIMI_API_KEY) and not llm_guard.provider_blocked("kimi")
+
+
+def _gnews_titles(query: str, n: int = 3) -> list:
+    """구글 뉴스 RSS 검색(무료·키 불필요) — 최근 14일 뉴스 제목. Kimi를 못 쓸 때 소재 고르기용 맥락으로 쓴다."""
+    import feedparser
+    import requests
+
+    from . import trends
+
+    kw = re.sub(r"\s*(최근 이슈|latest news)$", "", query).strip()
+    hl = "hl=en-US&gl=US&ceid=US:en" if kw.isascii() else "hl=ko&gl=KR&ceid=KR:ko"
+    r = requests.get(f"https://news.google.com/rss/search?q={requests.utils.quote(kw + ' when:14d')}&{hl}",
+                     headers=trends._UA, timeout=15)
+    r.raise_for_status()
+    out = []
+    for e in feedparser.parse(r.content).entries:
+        t = re.sub(r"\s+-\s+[^-]+$", "", e.get("title", "")).strip()   # 끝의 ' - 매체명' 제거
+        if t and t not in out:
+            out.append(t)
+        if len(out) >= n:
+            break
+    return out
+
+
 def _recent_titles(query: str) -> list:
-    """최근 14일 뉴스 제목 3개 (Kimi Search Pro, 6시간 캐시). 실패하면 빈 목록."""
+    """최근 14일 뉴스 제목 3개 (Kimi Search Pro, 6시간 캐시). Kimi 키가 없거나 막혔거나 결과가 없으면
+    구글 뉴스 RSS로 대신한다(2026-12-11 사용자 지정 — Kimi 없이도 트렌드 소재를 고른다). 모두 실패하면 빈 목록."""
     import time as _t
 
     from . import kimi_search
@@ -162,10 +191,17 @@ def _recent_titles(query: str) -> list:
     hit = _TITLE_CACHE.get(query)
     if hit and _t.time() - hit[0] < _TITLE_TTL:
         return hit[1]
-    try:
-        titles = [h.get("title", "") for h in (kimi_search.search_pro(query, days=14) or [])[:3] if h.get("title")]
-    except Exception:
-        return []
+    titles = []
+    if _kimi_ok():
+        try:
+            titles = [h.get("title", "") for h in (kimi_search.search_pro(query, days=14) or [])[:3] if h.get("title")]
+        except Exception:
+            titles = []
+    if not titles:
+        try:
+            titles = _gnews_titles(query)
+        except Exception:
+            titles = []
     if titles:
         _TITLE_CACHE[query] = (_t.time(), titles)
     return titles
@@ -198,8 +234,6 @@ def _trend_candidates(log, geo: str = "KR") -> list:
         + f") 1~{len(items)}위: " + ", ".join(f"{i['rank']}.{i['term']}" for i in items))
 
     def news(it):
-        if not config.KIMI_API_KEY:
-            return it["related"]
         q = f"{it['term']} 최근 이슈" if geo == "KR" else f"{it['term']} latest news"
         return _recent_titles(q) or it["related"]
 
@@ -228,7 +262,7 @@ def _find_overlap(google: list, daum: list, log) -> list:
             if short >= 3 and (gn == dn or gn in dn or dn in gn):
                 hit[g["rank"]] = d["term"]
                 break
-    if daum and (config.KIMI_API_KEY or config.ANTHROPIC_API_KEY):
+    if daum:
         try:
             def dctx(d):
                 return _recent_titles(f"{d['term']} 최근 이슈")
@@ -382,10 +416,9 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
             seen_q.append(st["query"])
         return out
 
-    # Kimi 키 없으면 트렌드·NYT 소재 선정 불가 → 독자 사연 대기열 fallback
-    if not config.KIMI_API_KEY and not only_stories:
-        log("⚠ KIMI_API_KEY 없음 — 트렌드·NYT 소재 선정을 건너뜁니다. 독자 사연 대기열에서만 소재를 선정합니다.")
-        only_stories = "kimi_fallback"
+    # Kimi 키가 없어도 트렌드·NYT 소재는 그대로 고른다 — 고르기는 Gemini·Haiku, 키워드 맥락은 구글 뉴스 RSS로 대신(2026-12-11 사용자 지정)
+    if not _kimi_ok() and not only_stories:
+        log("Kimi를 쓸 수 없어 트렌드 키워드의 관련 뉴스는 구글 뉴스 RSS로 가져옵니다")
 
     if only_stories:
         items = story_items_for(n)
