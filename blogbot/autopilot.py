@@ -178,7 +178,8 @@ def _trend_candidates(log, geo: str = "KR") -> list:
 
     label = FOREIGN_GEOS.get(geo, "한국")
     items = trends.fetch(geo, KR_TOP if geo == "KR" else TREND_TOP, hours=TREND_HOURS)
-    if geo == "KR" and 0 < len(items) < KR_TOP:
+    # 4시간 목록이 비거나 KR_TOP보다 적으면 24시간 목록으로 보충 (0개일 때도 시도)
+    if geo == "KR" and len(items) < KR_TOP:
         have = {i["term"] for i in items}
         try:
             more = [i for i in trends.fetch(geo, KR_TOP * 2, hours=24) if i["term"] not in have]
@@ -188,7 +189,7 @@ def _trend_candidates(log, geo: str = "KR") -> list:
             items.append(dict(it, rank=len(items) + 1, day=True))
     if not items:
         if geo == "KR":
-            raise RuntimeError("구글 트렌드 목록을 가져오지 못했습니다.")
+            raise RuntimeError("구글 트렌드 목록을 가져오지 못했습니다(4시간·24시간 모두 빈 상태).")
         log(f"  · 구글 트렌드({label})를 가져오지 못해 건너뜁니다")
         return []
     for it in items:
@@ -358,8 +359,6 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
 
     log = log or _log
     cats = [c for c in categories if c in config.CATEGORIES] or list(config.CATEGORIES)
-    if not config.KIMI_API_KEY:
-        raise RuntimeError("소재 선별에 KIMI_API_KEY가 필요합니다.")
     used, seen_q = used_titles(), []
     trend_n, nyt_n = split_counts(n)
     # 독자 사연은 트렌드·NYT 소재가 모자랄 때만 쓴다 (아래에서 부족분만 채움)
@@ -382,6 +381,11 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
                         "trend": "", "source": SRC_STORY, "story_id": st["id"]})
             seen_q.append(st["query"])
         return out
+
+    # Kimi 키 없으면 트렌드·NYT 소재 선정 불가 → 독자 사연 대기열 fallback
+    if not config.KIMI_API_KEY and not only_stories:
+        log("⚠ KIMI_API_KEY 없음 — 트렌드·NYT 소재 선정을 건너뜁니다. 독자 사연 대기열에서만 소재를 선정합니다.")
+        only_stories = "kimi_fallback"
 
     if only_stories:
         items = story_items_for(n)
