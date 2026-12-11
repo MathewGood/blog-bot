@@ -1501,6 +1501,8 @@ def api_autopilot_start():
     if req_model and req_model not in {m[0] for m in config.AVAILABLE_MODELS}:
         return jsonify({"error": f"지원하지 않는 모델: {req_model}"}), 400
     used_model = config.enforce_model(req_model or config.MODEL)
+    if config.is_gemini_model(used_model) and not config.GEMINI_API_KEY:
+        return jsonify({"error": "GEMINI_API_KEY가 설정돼 있지 않아 Gemini로 쓸 수 없습니다."}), 400
     if config.is_exaone_model(used_model) and not config.EXAONE_API_KEY:
         return jsonify({"error": "EXAONE_API_KEY가 설정돼 있지 않아 EXAONE으로 쓸 수 없습니다."}), 400
     if config.is_kimi_model(used_model) and not config.KIMI_API_KEY:

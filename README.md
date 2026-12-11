@@ -134,7 +134,7 @@ OpenClaw이 글감 검색 → 기사 확보 → `inbox/`에 저장 → 생성 �
 |---|---|---|---|
 | 검색어 만들기·조사 브리프·소재 고르기 | Gemini 3.5 Flash-Lite ($0.30/$2.50, Google Developer Program 크레딧으로 충당) | Haiku 5.5 ($0.10/$0.50) → Kimi K2.6 ($0.95/$4) | `.env`에 `GEMINI_FIRST=0`이면 Haiku 우선 |
 | 웹 검색 | Kimi Search Pro (호출당 약 $0.003) | Haiku 웹 검색 ($10/1000회) | 자동 예약 소재 검색은 6시간 캐시 |
-| 글쓰기(기본) | K-EXAONE (`k-exaone`, 무료, 약 6분, 하루 100회 한도) | Haiku 5.5 · effort medium (편당 약 $0.01) | EXAONE 키가 없으면 Haiku가 기본. `.env`의 `BLOG_MODEL`로 변경. 2026-12-07 'K-EXAONE 2.5'→'K-EXAONE'으로 이름 통합(옛 ID `k-exaone_v2.5`는 자동으로 새 ID로 바꿈). 하루 한도 소진(429)이면 기다리지 않고 바로 Haiku로 |
+| 글쓰기(기본) | Gemini 3.8 Flash (`gemini-3.8-flash`, Developer Program 크레딧, 편당 약 $0.02·약 1분, 2027-01-01부터 가격 2배) | K-EXAONE (`k-exaone`, 무료, 약 5분, 하루 100회 한도) → Haiku 5.5 → Kimi | Gemini 키가 없으면 EXAONE이 기본. `.env`의 `BLOG_MODEL`로 변경, 글쓰기 모델은 `GEMINI_WRITE_MODEL`, 사고 수준은 `GEMINI_WRITE_THINKING`(기본 low) |
 | EXAONE 과부하·하루 한도 소진 시 | Haiku 5.5 | Kimi K2.6 | Kimi로 쓴 글만 교정 단계를 거침 |
 | 제목·요약·표·교정·사진 고르기 | Haiku 5.5 · effort low | Gemini(검색 노출·강조 문장) → Kimi K2.6 | |
 | 사실 검증·사진 프롬프트 | Haiku 5.5 | gpt-5.6-luna | OpenAI 키 없이도 동작 |

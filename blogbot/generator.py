@@ -372,6 +372,19 @@ def _generate_post(
     category_ko = config.CATEGORIES.get(category, category)
     selected_model = config.enforce_model(model or config.MODEL)
 
+    # Gemini 분기 (1순위, 2026-12-11 사용자 결정) — 실패하면 EXAONE → Haiku → Kimi 순서로 대신 쓴다
+    if config.is_gemini_model(selected_model):
+        try:
+            return _generate_with_gemini(article_text, category_ko, extra_note, selected_model, research_brief)
+        except ProviderBusy as e:
+            reason = str(e)[:120]
+            nxt = config.EXAONE_MODEL if config.EXAONE_API_KEY else config.CLAUDE_MODEL
+            print(f"  · {reason} — {nxt}로 대신 씁니다")
+            post = _generate_post(article_text, category, extra_note, nxt, research_brief)
+            post["fallback_reason"] = reason + (f" → {post['fallback_reason']}" if post.get("fallback_reason") else "")
+            post["fallback_from"] = selected_model
+            return post
+
     # EXAONE 분기 (LG AI연구원, OpenAI 호환) — Anthropic 클라이언트 초기화조차 하지 않음
     if config.is_exaone_model(selected_model):
         try:
@@ -636,20 +649,9 @@ def _generate_with_exaone(
                        "stream_options": {"include_usage": True}})
 
 
-def _generate_openai_compat(
-    article_text: str,
-    category_ko: str,
-    extra_note: str,
-    model: str,
-    research_brief: str | None,
-    *,
-    label: str,
-    base_url: str,
-    api_key: str,
-    key_name: str,
-    extra_payload: dict,
-) -> dict:
-    """OpenAI 호환 chat/completions(스트리밍)로 글을 생성한다 — Kimi·EXAONE 공용."""
+def _compat_prompts(article_text: str, category_ko: str, extra_note: str,
+                    research_brief: str | None) -> tuple:
+    """Kimi·EXAONE·Gemini 공용 (시스템 프롬프트, 사용자 메시지) — JSON 스키마를 시스템 프롬프트로 지시한다."""
     # json_object 모드(또는 프롬프트)만으로 JSON을 받는다 — 스키마는 시스템 프롬프트로 지시
     style = _style_text()
     schema_text = json.dumps(POST_SCHEMA, ensure_ascii=False, indent=2)
@@ -683,6 +685,60 @@ def _generate_openai_compat(
 <article>
 {article_text}
 </article>{_research_block(research_brief)}"""
+    return system_prompt, user_msg
+
+
+def _generate_with_gemini(
+    article_text: str,
+    category_ko: str,
+    extra_note: str,
+    model: str,
+    research_brief: str | None = None,
+) -> dict:
+    """Gemini(Developer API)로 글을 쓴다 — JSON 모드, 스키마는 시스템 프롬프트로 지시 (2026-12-11 사용자 결정: 글쓰기 1순위)."""
+    from . import gemini
+
+    if not gemini.available():
+        raise ProviderBusy("Gemini를 쓸 수 없음 (키 없음 또는 오류로 잠시 차단)")
+    system_prompt, user_msg = _compat_prompts(article_text, category_ko, extra_note, research_brief)
+    t0 = time.time()
+    try:
+        text = gemini.chat(user_msg, system=system_prompt, max_tokens=32000, json_mode=True,
+                           timeout=420, purpose="write", model=model, thinking=config.GEMINI_WRITE_THINKING)
+    except (requests.ConnectionError, requests.Timeout) as e:
+        raise ProviderBusy(f"Gemini 응답 없음: {str(e)[:100]}")
+    except Exception as e:
+        raise ProviderBusy(f"Gemini 오류: {str(e)[:150]}")
+    text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text.strip())
+    try:
+        post = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ProviderBusy(f"Gemini 응답을 JSON으로 해석 실패: {e}")
+    for k in ("title", "slug", "tags", "sections", "images"):
+        if k not in post:
+            raise ProviderBusy(f"Gemini 응답에 필수 필드 '{k}'가 없습니다.")
+    print(f"  · Gemini({model}) 글쓰기 {time.time() - t0:.0f}초")
+    post.setdefault("source_line", "")
+    post["category"] = category_ko
+    post["model"] = model
+    return post
+
+
+def _generate_openai_compat(
+    article_text: str,
+    category_ko: str,
+    extra_note: str,
+    model: str,
+    research_brief: str | None,
+    *,
+    label: str,
+    base_url: str,
+    api_key: str,
+    key_name: str,
+    extra_payload: dict,
+) -> dict:
+    """OpenAI 호환 chat/completions(스트리밍)로 글을 생성한다 — Kimi·EXAONE 공용."""
+    system_prompt, user_msg = _compat_prompts(article_text, category_ko, extra_note, research_brief)
 
     url = f"{base_url.rstrip('/')}/chat/completions"
     payload = {

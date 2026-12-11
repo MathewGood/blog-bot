@@ -163,6 +163,8 @@ def stats(days: int = 7) -> dict:
             claude_cost_total += cost
         elif c["provider"] == "gemini":
             pin, pout = _GEMINI_PRICE.get(c.get("model", ""), _GEMINI_PRICE["gemini-3.5-flash-lite"])
+            if c.get("model") == "gemini-3.8-flash" and c.get("ts", 0) >= 1798729200:   # 2027-01-01 KST부터 2배
+                pin, pout = 1.50, 7.50
             p["cost"] += (c.get("in", 0) * pin + c.get("out", 0) * pout) / 1e6
         key = f'{c["provider"]}:{c["purpose"]}'
         q = by_purpose.setdefault(key, {"provider": c["provider"], "purpose": c["purpose"],

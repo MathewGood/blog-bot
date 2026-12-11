@@ -728,22 +728,23 @@ async function loadStatus() {
   const sel = $("#genModel");
   const isKimi = (id) => id.startsWith("kimi") || id.startsWith("moonshot");
   const isExaone = (id) => id.toLowerCase().startsWith("k-exaone") || id.toLowerCase().startsWith("exaone");
+  const isGemini = (id) => id.toLowerCase().startsWith("gemini");
   sel.innerHTML = (c.models || []).map(m => {
-    const noKimi = isKimi(m.id) && !c.kimi_key, noExa = isExaone(m.id) && !c.exaone_key;
-    const disabled = noKimi || noExa;
-    const suffix = noKimi ? " · KIMI_API_KEY 없음" : (noExa ? " · EXAONE_API_KEY 없음" : "");
+    const noKimi = isKimi(m.id) && !c.kimi_key, noExa = isExaone(m.id) && !c.exaone_key, noGem = isGemini(m.id) && !c.gemini_key;
+    const disabled = noKimi || noExa || noGem;
+    const suffix = noKimi ? " · KIMI_API_KEY 없음" : (noExa ? " · EXAONE_API_KEY 없음" : (noGem ? " · GEMINI_API_KEY 없음" : ""));
     return `<option value="${m.id}" ${m.id === c.model ? "selected" : ""}${disabled ? " disabled" : ""}>${m.label}${suffix}</option>`;
   }).join("");
   // 자동 예약 탭의 글쓰기 모델 (같은 목록, 키 없는 모델은 비활성, 마지막 선택 기억)
   const apSel = $("#apModel");
   if (apSel) {
     let savedM = null; try { savedM = localStorage.getItem("apModel"); } catch (e) {}
-    const usable = (id) => !(isKimi(id) && !c.kimi_key) && !(isExaone(id) && !c.exaone_key);
+    const usable = (id) => !(isKimi(id) && !c.kimi_key) && !(isExaone(id) && !c.exaone_key) && !(isGemini(id) && !c.gemini_key);
     const pick = (savedM && (c.models || []).some(m => m.id === savedM) && usable(savedM)) ? savedM : c.model;
     apSel.innerHTML = (c.models || []).map(m => {
-      const noKimi = isKimi(m.id) && !c.kimi_key, noExa = isExaone(m.id) && !c.exaone_key;
-      const suffix = noKimi ? " · KIMI_API_KEY 없음" : (noExa ? " · EXAONE_API_KEY 없음" : "");
-      return `<option value="${m.id}"${m.id === pick ? " selected" : ""}${(noKimi || noExa) ? " disabled" : ""}>${m.label}${suffix}</option>`;
+      const noKimi = isKimi(m.id) && !c.kimi_key, noExa = isExaone(m.id) && !c.exaone_key, noGem = isGemini(m.id) && !c.gemini_key;
+      const suffix = noKimi ? " · KIMI_API_KEY 없음" : (noExa ? " · EXAONE_API_KEY 없음" : (noGem ? " · GEMINI_API_KEY 없음" : ""));
+      return `<option value="${m.id}"${m.id === pick ? " selected" : ""}${(noKimi || noExa || noGem) ? " disabled" : ""}>${m.label}${suffix}</option>`;
     }).join("");
     apModelChanged();
   }

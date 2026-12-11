@@ -107,13 +107,13 @@ def available() -> bool:
 
 
 def chat(prompt: str, system: str = "", max_tokens: int = 4000, json_mode: bool = False,
-         timeout: int = 120, purpose: str = None, model: str = None) -> str:
+         timeout: int = 120, purpose: str = None, model: str = None, thinking: str = None) -> str:
     """한 번 묻고 텍스트를 돌려준다. 실패하면 예외."""
     from . import llm_guard
 
     model = model or config.GEMINI_MODEL
     gen = {"maxOutputTokens": max_tokens,
-           "thinkingConfig": {"thinkingLevel": config.GEMINI_THINKING}}
+           "thinkingConfig": {"thinkingLevel": thinking or config.GEMINI_THINKING}}
     if json_mode:
         gen["responseMimeType"] = "application/json"
     body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": gen}

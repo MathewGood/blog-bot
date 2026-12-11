@@ -43,8 +43,9 @@ def enforce_model(model_id: str) -> str:
     return model_id or CLAUDE_MODEL
 
 
-# 글쓰기 기본 모델 (2026-11-22 사용자 결정: 무료인 EXAONE을 기본으로). EXAONE 키가 없으면 아래에서 Haiku로 바꾼다.
-DEFAULT_WRITE_MODEL = "k-exaone"
+# 글쓰기 기본 모델 (2026-12-11 사용자 결정: Gemini 3.8 Flash 우선 — Developer Program 크레딧 사용.
+# 실패하면 EXAONE → Haiku → Kimi. 이전 기본은 무료 EXAONE, 2026-11-22 결정). 키가 없으면 아래에서 다른 모델로 바꾼다.
+DEFAULT_WRITE_MODEL = os.getenv("GEMINI_WRITE_MODEL", "gemini-3.8-flash")
 MODEL = enforce_model(os.getenv("BLOG_MODEL", DEFAULT_WRITE_MODEL))
 
 # Anthropic 크레딧 부족 등으로 Claude를 못 쓸 때 자동 전환할 모델.
@@ -81,6 +82,7 @@ EXAONE_REASONING_EFFORT = os.getenv("EXAONE_REASONING_EFFORT", "low")   # low | 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_THINKING = os.getenv("GEMINI_THINKING", "low")   # minimal | low | medium | high
+GEMINI_WRITE_THINKING = os.getenv("GEMINI_WRITE_THINKING", "low")   # 글쓰기 사고 수준 (사고 토큰도 출력 요금)
 # 사용자 결정(2026-12-08): Google Developer Program 크레딧(월 약 $10, 2027-02-18까지)을 먼저 쓰도록
 # 소재 고르기·검색어 만들기·조사 요약은 Gemini 우선(Gemini → Haiku → Kimi). 0이면 Haiku 우선으로 되돌린다.
 GEMINI_FIRST = os.getenv("GEMINI_FIRST", "1") == "1"
@@ -195,7 +197,10 @@ AVAILABLE_MODELS = [
     ("kimi-k2.7-code", "Kimi K2.7 Code · 구조화 출력 특화"),
     ("kimi-k2.7-code-highspeed", "Kimi K2.7 Code 고속"),
     # EXAONE (LG AI연구원) — EXAONE_API_KEY 미설정 시 GUI가 자동 비활성.
-    ("k-exaone", "K-EXAONE · 무료·한국어 (기본, 약 6분 · 과부하·하루 한도 소진 시 Haiku로 자동 전환)"),
+    ("k-exaone", "K-EXAONE · 무료·한국어 (약 5~6분 · 과부하·하루 한도 소진 시 Haiku로 자동 전환)"),
+    # Gemini (Google) — GEMINI_API_KEY 미설정 시 GUI가 자동 비활성. 2027-01-01부터 가격 2배($1.50/$7.50).
+    (DEFAULT_WRITE_MODEL, f"Gemini {DEFAULT_WRITE_MODEL.replace('gemini-', '').replace('-', ' ').title()} · "
+                          "기본 (크레딧 사용, 편당 약 $0.04 · 실패 시 EXAONE → Haiku로 자동 전환)"),
 ]
 
 
@@ -203,11 +208,17 @@ def is_kimi_model(model_id: str) -> bool:
     return model_id.startswith("kimi") or model_id.startswith("moonshot")
 
 
+def is_gemini_model(model_id: str) -> bool:
+    return (model_id or "").lower().startswith("gemini")
+
+
 def is_exaone_model(model_id: str) -> bool:
     return (model_id or "").lower().startswith(("k-exaone", "exaone"))
 
 
 # 기본 글쓰기 모델의 키가 없으면 Haiku로 (EXAONE 키는 보조 .env에서 늦게 읽히므로 여기서 판단)
+if is_gemini_model(MODEL) and not GEMINI_API_KEY:
+    MODEL = EXAONE_MODEL if EXAONE_API_KEY else CLAUDE_MODEL
 if is_exaone_model(MODEL) and not EXAONE_API_KEY:
     MODEL = CLAUDE_MODEL
 if is_kimi_model(MODEL) and not KIMI_API_KEY:
