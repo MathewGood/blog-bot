@@ -27,6 +27,7 @@ _GEMINI_PRICE = {"gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite":
 
 PURPOSE_LABEL = {
     "queries": "검색어 만들기",
+    "write": "글쓰기",
     "search": "웹 검색(Search Pro)",
     "fetch": "페이지 본문 가져오기",
     "brief": "조사 요약 작성",
@@ -72,7 +73,7 @@ def run_with(sid, fn, *a, **kw):
 
 def record(provider: str, purpose: str, model: str = "", ok: bool = True,
            in_tok: int = 0, out_tok: int = 0, searches: int = 0, note: str = ""):
-    """API 호출 1건. provider: 'claude' | 'gemini' | 'kimi' | 'kimi_search'."""
+    """API 호출 1건. provider: 'claude' | 'gemini' | 'kimi' | 'kimi_search' | 'exaone'."""
     _write({"ev": "call", "sid": getattr(_local, "sid", None), "provider": provider,
             "purpose": purpose, "model": model, "ok": bool(ok),
             "in": int(in_tok or 0), "out": int(out_tok or 0),

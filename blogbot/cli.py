@@ -73,13 +73,13 @@ def _process(text: str, category: str, note: str = "", model: str | None = None,
 
     research_brief = None
     if research:
-        click.echo("🔎 공신력 자료 조사 중... (Kimi Search Pro, 보통 1~2분)")
+        from . import research as research_mod
+        click.echo(f"🔎 공신력 자료 조사 중... ({research_mod.search_label()}, 보통 1~2분)")
         try:
-            from . import research as research_mod
             research_brief, research_model = research_mod.research(
-                text, config.CATEGORIES.get(category, category)
+                text, config.CATEGORIES.get(category, category), log=click.echo
             )
-            click.echo(f"✓ 조사 완료 ({research_model} · {len(research_brief)}자)" if research_brief
+            click.echo(f"✓ 조사 완료 ({research_mod.how_label(research_model)} · {len(research_brief)}자)" if research_brief
                        else "⚠ 조사 결과 없음 — 원문만으로 진행")
         except Exception as e:
             click.echo(f"⚠ 조사 실패({e}) — 원문만으로 진행")

@@ -631,7 +631,9 @@ def _generate_with_exaone(
         label="EXAONE", base_url=config.EXAONE_BASE_URL, api_key=config.EXAONE_API_KEY,
         key_name="EXAONE_API_KEY",
         extra_payload={"temperature": 1.0, "top_p": 0.95,
-                       "reasoning_effort": config.EXAONE_REASONING_EFFORT})
+                       "reasoning_effort": config.EXAONE_REASONING_EFFORT,
+                       # 스트림 마지막에 토큰 사용량 청크를 받는다(2026-12 문서에 추가된 옵션)
+                       "stream_options": {"include_usage": True}})
 
 
 def _generate_openai_compat(
@@ -718,6 +720,11 @@ def _generate_openai_compat(
             print(f"  · {label} 응답 없음 — 15초 뒤 재시도")
             time.sleep(15)
             continue
+        if r.status_code == 429 and r.headers.get("x-day-rate-limit-remaining") == "0":
+            # 하루 호출 한도 소진 — 기다려도 오늘은 풀리지 않으니 곧바로 다른 모델로 넘긴다
+            lim = r.headers.get("x-day-rate-limit", "?")
+            r.close()
+            raise ProviderBusy(f"{label} 하루 호출 한도({lim}회) 소진")
         if r.status_code in _BUSY_STATUS:
             if attempt >= len(_BUSY_WAITS):
                 raise ProviderBusy(f"{label} 서비스 과부하 {r.status_code} (재시도 {attempt}회 소진): "
@@ -736,11 +743,16 @@ def _generate_openai_compat(
     if not r.ok:
         raise RuntimeError(f"{label} API 오류 {r.status_code}: {r.text[:400]}")
 
+    day_left, day_lim = r.headers.get("x-day-rate-limit-remaining"), r.headers.get("x-day-rate-limit")
+    if day_left is not None:
+        print(f"  · {label} 오늘 남은 호출 {day_left}/{day_lim or '?'}회")
+
     # SSE 스트림 누적
     # Moonshot 응답에 charset이 없으면 requests가 ISO-8859-1로 디코딩해 한글이 깨진다.
     r.encoding = "utf-8"
     chunks = []
     finish = None
+    usage = {}
     t_stream = time.time()
     try:
         for raw in r.iter_lines(decode_unicode=True):
@@ -755,6 +767,8 @@ def _generate_openai_compat(
                 evt = json.loads(payload_line)
             except json.JSONDecodeError:
                 continue
+            if evt.get("usage"):
+                usage = evt["usage"]
             ch = (evt.get("choices") or [{}])[0]
             delta = ch.get("delta") or {}
             piece = delta.get("content")
@@ -767,8 +781,16 @@ def _generate_openai_compat(
         raise ProviderBusy(f"{label} 응답 중 끊김({len(chunks)}조각 수신): {str(e)[:100]}")
     finally:
         r.close()
-    text = "".join(chunks)
-    if not text.strip():
+    if usage and label == "EXAONE":
+        try:
+            from . import usage_log
+            rt = usage.get("reasoning_tokens") or (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
+            usage_log.record("exaone", "write", model, True, usage.get("prompt_tokens", 0),
+                             usage.get("completion_tokens", 0), note=f"추론 {rt}토큰 · 오늘 남은 호출 {day_left or '?'}")
+        except Exception:
+            pass
+    text = "".join(chunks).strip()   # K-EXAONE은 본문 앞에 "\n\n"을 붙여 보낼 수 있다
+    if not text:
         raise RuntimeError(f"{label} 스트림에서 본문을 받지 못했습니다.")
     text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text)   # 모델이 코드펜스로 감싸 보낸 경우
     try:

@@ -87,6 +87,49 @@ _COMPOSE_SYSTEM = _SYSTEM + """
 - 자료가 서로 어긋나면 그 점을 명시한다."""
 
 
+def kimi_search_ok() -> bool:
+    """Kimi Search Pro를 지금 쓸 수 있나 — 키가 있고, 잔액 소진·정지 등으로 막히지 않았을 때."""
+    from . import llm_guard
+
+    return bool(config.KIMI_API_KEY) and not llm_guard.provider_blocked("kimi")
+
+
+def search_label() -> str:
+    """조사 단계에서 지금 실제로 쓰게 될 검색 API 이름 (화면·CLI 안내용)."""
+    from . import llm_guard
+
+    if kimi_search_ok():
+        return "Kimi Search Pro"
+    if config.ANTHROPIC_API_KEY and llm_guard.anthropic_available():
+        return "Haiku 웹 검색"
+    return "검색 API 없음"
+
+
+def _pretty_model(m: str) -> str:
+    m = (m or "").lower()
+    return ("Gemini" if m.startswith("gemini") else "Haiku" if "haiku" in m else
+            "Kimi" if m.startswith(("kimi", "moonshot")) else m)
+
+
+def how_label(how: str) -> str:
+    """조사 결과의 방식 문자열(예: 'gemini-3.5-flash-lite+search_pro', 'kimi search_pro + haiku web_search',
+    'claude-haiku-5-5 web_search') → '검색: Kimi Search Pro · 정리: Gemini' 같은 안내 문구."""
+    how = how or ""
+    if "search_pro" in how:
+        out = "검색: Kimi Search Pro"
+        writer = how.split("+search_pro")[0] if "+search_pro" in how else ""
+        if writer:
+            out += f" · 정리: {_pretty_model(writer)}"
+        if "web_search" in how:
+            out += " + Haiku 웹 검색 보강"
+        return out
+    if "haiku" in how.lower() or "web_search" in how or how == config.CLAUDE_MODEL:
+        return "검색: Haiku 웹 검색"
+    if how.startswith(("kimi", "moonshot")):
+        return f"검색: {how} 내장 검색"
+    return how
+
+
 def light_order() -> tuple:
     """가벼운 작업(소재 고르기·검색어·조사 요약)에서 Claude(Haiku)와 Gemini 중 누구를 먼저 쓸지."""
     return ("gemini", "claude") if config.GEMINI_FIRST else ("claude", "gemini")
@@ -322,11 +365,22 @@ def _topic_dossier(query: str, category_ko: str, log=None) -> tuple:
                 pass
 
     header = f"[주제] {query}\n[카테고리] {category_ko}\n\n"
-    if config.KIMI_API_KEY:
+    sources = None
+    if kimi_search_ok():
         queries = _make_queries(f"주제: {query}", category_ko,
                                 system=_TOPIC_QUERY_SYSTEM, limit=8)
         _note(f"  · 검색어 {len(queries)}개 설계: " + " / ".join(q[:14] for q in queries[:4]) + " …")
-        sources = _gather(queries, category_ko, TOPIC_MIN_SOURCES, log=_note, per_query=5, max_sources=16)
+        _note("  · 검색 API: Kimi Search Pro")
+        try:
+            sources = _gather(queries, category_ko, TOPIC_MIN_SOURCES, log=_note, per_query=5, max_sources=16)
+        except Exception as e:
+            _note(f"  · Kimi Search Pro 실패({str(e)[:60]}) — Haiku 웹 검색으로 전환")
+            sources = None
+    elif config.KIMI_API_KEY:
+        _note("  · Kimi 사용 불가(잔액 소진·정지 등) — 검색 API: Haiku 웹 검색")
+    else:
+        _note("  · Kimi 키 없음 — 검색 API: Haiku 웹 검색")
+    if sources is not None:
         if len(sources) >= TOPIC_MIN_SOURCES:
             sites = list(dict.fromkeys(s["site"] for s in sources if s.get("site")))
             _note(f"  · 공신력 자료 {len(sources)}건 확보 ({', '.join(x[:12] for x in sites[:5])} 등)")
@@ -347,7 +401,7 @@ def _topic_dossier(query: str, category_ko: str, log=None) -> tuple:
                 except Exception as e:
                     _note(f"  · 보강 실패({str(e)[:60]}) — 있는 자료로만 진행")
             return dossier, sources, how
-        _note(f"  · 공신력 자료가 {len(sources)}건뿐 — Haiku 웹 검색으로 보강")
+        _note(f"  · 공신력 자료가 {len(sources)}건뿐 — Haiku 웹 검색으로 전환")
     brief = _research_with_claude(
         f"다음 주제를 돈과 자본의 흐름 관점(원인·누가 얻고 지불하나·앞으로의 방향)으로 분석하는 장문 글을 쓸 수 있도록 "
         f"최신 자료를 폭넓게 조사하라. 금액·비중·증감률은 출처와 기준 시점과 함께 정확히.\n주제: {query}",
@@ -392,12 +446,17 @@ def _research(article_text: str, category_ko: str, log=None) -> tuple:
                 pass
 
     # 1순위: Kimi Web Search Pro(공신력 자료 선별) + 브리프 작성
-    if config.KIMI_API_KEY:
+    if kimi_search_ok():
+        _note("  · 검색 API: Kimi Search Pro")
         try:
             return _research_with_search_api(article_text, category_ko, log=_note)
         except Exception as e:
             errors.append(f"search_pro: {str(e)[:120]}")
-            _note(f"  · 검색 API 조사 실패({str(e)[:70]}) — 모델 내장 검색으로 전환")
+            _note(f"  · Kimi Search Pro 조사 실패({str(e)[:70]}) — Haiku 웹 검색으로 전환")
+    elif config.KIMI_API_KEY:
+        _note("  · Kimi 사용 불가(잔액 소진·정지 등) — 검색 API: Haiku 웹 검색")
+    else:
+        _note("  · Kimi 키 없음 — 검색 API: Haiku 웹 검색")
     # Kimi 모델 내장 $web_search는 2026-10-20 종료됐다 — 기본은 건너뛰고 바로 Haiku 웹 검색으로.
     if config.KIMI_API_KEY and os.getenv("KIMI_LEGACY_WEB_SEARCH") == "1":
         for km in KIMI_RESEARCH_MODELS:

@@ -36,11 +36,15 @@ def enforce_model(model_id: str) -> str:
     """Claude 계열이면 무조건 CLAUDE_MODEL(Haiku)로 고정. Kimi 등 다른 계열은 그대로."""
     if model_id and model_id.startswith("claude") and model_id != CLAUDE_MODEL:
         return CLAUDE_MODEL
+    # EXAONE은 2026-12-07 'K-EXAONE 2.5'를 'K-EXAONE'(모델 ID k-exaone)으로 이름을 통합했다.
+    # 예전 ID(k-exaone_v2.5)도 아직 받아 주지만 .env·화면에 남은 옛 값은 새 ID로 바꿔 쓴다.
+    if model_id and model_id.lower().startswith("k-exaone_"):
+        return "k-exaone"
     return model_id or CLAUDE_MODEL
 
 
 # 글쓰기 기본 모델 (2026-11-22 사용자 결정: 무료인 EXAONE을 기본으로). EXAONE 키가 없으면 아래에서 Haiku로 바꾼다.
-DEFAULT_WRITE_MODEL = "k-exaone_v2.5"
+DEFAULT_WRITE_MODEL = "k-exaone"
 MODEL = enforce_model(os.getenv("BLOG_MODEL", DEFAULT_WRITE_MODEL))
 
 # Anthropic 크레딧 부족 등으로 Claude를 못 쓸 때 자동 전환할 모델.
@@ -65,7 +69,9 @@ KIMI_BASE_URL = os.getenv("KIMI_BASE_URL", "https://api.moonshot.ai/v1")
 # 한국어 모델. 항상 추론을 거치므로 글쓰기에는 reasoning_effort=low(빠름)를 기본으로 쓴다.
 EXAONE_API_KEY = os.getenv("EXAONE_API_KEY", "")
 EXAONE_BASE_URL = os.getenv("EXAONE_BASE_URL", "https://api.exaone.ai/v1")
-EXAONE_MODEL = os.getenv("EXAONE_MODEL", "k-exaone_v2.5")
+EXAONE_MODEL = enforce_model(os.getenv("EXAONE_MODEL", "k-exaone"))
+# 무료 서비스라 하루 호출 한도가 있다(응답 헤더 x-day-rate-limit, 2026-12-11 실측 100회).
+# 'AI 모델 학습 및 서비스 개선을 위한 이용 기록 분석'에 동의하면 한도가 늘어난다(EXAONE 마이 프로필 > 동의 및 알림 관리).
 EXAONE_REASONING_EFFORT = os.getenv("EXAONE_REASONING_EFFORT", "low")   # low | high | max
 
 # Gemini (Google AI Studio, Gemini Developer API) — Haiku 5.5 다음의 대체 경로.
@@ -189,7 +195,7 @@ AVAILABLE_MODELS = [
     ("kimi-k2.7-code", "Kimi K2.7 Code · 구조화 출력 특화"),
     ("kimi-k2.7-code-highspeed", "Kimi K2.7 Code 고속"),
     # EXAONE (LG AI연구원) — EXAONE_API_KEY 미설정 시 GUI가 자동 비활성.
-    ("k-exaone_v2.5", "K-EXAONE 2.5 · 무료·한국어 (기본, 약 6분 · 과부하 시 Haiku로 자동 전환)"),
+    ("k-exaone", "K-EXAONE · 무료·한국어 (기본, 약 6분 · 과부하·하루 한도 소진 시 Haiku로 자동 전환)"),
 ]
 
 

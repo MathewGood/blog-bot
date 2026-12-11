@@ -427,15 +427,15 @@ def _run_generation(job_id: str, text: str, category: str, note: str,
 
         research_brief = None
         if do_research:
-            _log(job_id, "🔎 공신력 자료 조사 중... (Kimi Search Pro, 보통 1~2분)")
+            from . import research as research_mod
+            _log(job_id, f"🔎 공신력 자료 조사 중... ({research_mod.search_label()}, 보통 1~2분)")
             try:
-                from . import research as research_mod
                 research_brief, research_model = research_mod.research(
                     text, config.CATEGORIES.get(category, category),
                     log=lambda m: _log(job_id, m),
                 )
                 if research_brief:
-                    _log(job_id, f"✓ 조사 완료 ({research_model} · {len(research_brief)}자 브리프)")
+                    _log(job_id, f"✓ 조사 완료 ({research_mod.how_label(research_model)} · {len(research_brief)}자 브리프)")
                 else:
                     _log(job_id, "⚠ 조사 결과 없음 — 원문만으로 진행")
             except llm_guard.CreditExhausted:
@@ -593,11 +593,11 @@ def _run_topic_generation(job_id: str, query: str, category: str, note: str, use
                         audience=audience, creative=True)
         return
     try:
-        _log(job_id, f"🔎 검색어 「{query}」로 자료 수집 중... (Kimi Search Pro, 보통 30초~1분)")
+        _log(job_id, f"🔎 검색어 「{query}」로 자료 수집 중... ({research_mod.search_label()}, 보통 30초~1분)")
         dossier, sources, how = research_mod.topic_dossier(
             query, config.CATEGORIES.get(category, category), log=lambda m: _log(job_id, m)
         )
-        _log(job_id, f"✓ 자료집 완성 ({how} · {len(dossier)}자)")
+        _log(job_id, f"✓ 자료집 완성 ({research_mod.how_label(how)} · {len(dossier)}자)")
     except Exception as e:
         _log(job_id, f"✗ 자료 수집 실패: {str(e)[:200]}")
         _finish(job_id, "error")
