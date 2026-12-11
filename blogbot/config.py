@@ -162,11 +162,15 @@ CF_IMAGE_STEPS = int(os.getenv("CF_IMAGE_STEPS", "4"))
 # 1K(1264x848, 3:2) 1장 ≈ $0.036(이미지 1,120토큰 × $30/1M + 소량 텍스트), 사고 수준 minimal이면 약 11초. 크레딧에서 차감.
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-nano-banana-2.1")
 GEMINI_IMAGE_SIZE = os.getenv("GEMINI_IMAGE_SIZE", "1K")
-IMAGE_PROVIDERS = (("openai", "AI 생성 (OpenAI · 장당 약 $0.01)"),
+IMAGE_PROVIDERS = (("gemini", "AI 생성 (Gemini · 장당 약 $0.036, 크레딧)"),
+                   ("openai", "AI 생성 (OpenAI · 장당 약 $0.01)"),
                    ("cloudflare", "AI 생성 무료 (Cloudflare FLUX)"),
                    ("stock", "무료 스톡 사진 (Pexels·Pixabay)"))
-# 사진 기본 공급원 (2026-11-22 사용자 결정: OpenAI — 실측 장당 약 $0.01). 실패하면 Gemini(크레딧) → Cloudflare(무료) → 스톡 순으로 대체.
-IMAGE_PROVIDER = os.getenv("IMAGE_PROVIDER", "openai")
+# 사진 기본 공급원 (2026-12-11 사용자 결정: Gemini 먼저 — GCP 크레딧이 넉넉함, 장당 약 $0.036).
+# 실패하면 OpenAI → Cloudflare(무료) → 스톡 순으로 대체. (이전: 2026-11-22 OpenAI 기본)
+IMAGE_PROVIDER = os.getenv("IMAGE_PROVIDER", "gemini")
+if IMAGE_PROVIDER == "gemini" and not GEMINI_API_KEY:
+    IMAGE_PROVIDER = "openai"
 if IMAGE_PROVIDER == "openai" and not OPENAI_API_KEY:
     IMAGE_PROVIDER = "cloudflare"
 if IMAGE_PROVIDER == "cloudflare" and not (os.getenv("CLOUDFLARE_ACCOUNT_ID") and os.getenv("CLOUDFLARE_API_TOKEN")):
@@ -178,6 +182,8 @@ def resolve_image_provider(requested: str = None) -> str:
     p = (requested or IMAGE_PROVIDER or "stock").strip()
     if p not in dict(IMAGE_PROVIDERS):
         p = IMAGE_PROVIDER
+    if p == "gemini" and not GEMINI_API_KEY:
+        p = "openai"
     if p == "openai" and not OPENAI_API_KEY:
         p = "cloudflare" if cloudflare_ready() else "stock"
     if p == "cloudflare" and not cloudflare_ready():

@@ -509,7 +509,9 @@ def _run_generation(job_id: str, text: str, category: str, note: str,
         provider = config.resolve_image_provider(image_provider)
         if config.HISTORY_USE_WIKIMEDIA and post.get("category") == config.CATEGORIES.get("history"):
             _log(job_id, "🏛 역사 사진 찾는 중... (위키미디어 실제 자료 우선, 부족하면 "
-                         + ("AI 생성)" if provider == "openai" else "무료 사진)"))
+                         + ("AI 생성)" if provider in ("openai", "gemini") else "무료 사진)"))
+        elif provider == "gemini":
+            _log(job_id, "🎨 AI 사진 생성 중... (Gemini, 보통 20~40초 · 안 되면 OpenAI)")
         elif provider == "openai":
             _log(job_id, "🎨 AI 사진 생성 중... (OpenAI, 보통 20~40초)")
         elif provider == "cloudflare":

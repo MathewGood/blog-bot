@@ -229,10 +229,13 @@ def fetch_images_for_post(post: dict, draft_dir: Path, log=None, provider: str =
                   + (" — 나머지는 다른 방식으로" if len(results) < len(plans) else ""))
 
     engines = []
-    if provider == "openai":
-        # OpenAI가 실패·소진되면 Gemini(크레딧) → Cloudflare(무료) 순서로 (2026-12-11 사용자 결정)
-        engines = (["openai"] + (["gemini"] if config.GEMINI_API_KEY else [])
-                   + (["cloudflare"] if config.cloudflare_ready() else []))
+    cf_ = ["cloudflare"] if config.cloudflare_ready() else []
+    if provider == "gemini":
+        # 기본: Gemini(크레딧) → OpenAI → Cloudflare(무료) (2026-12-11 사용자 결정)
+        engines = ["gemini"] + (["openai"] if config.OPENAI_API_KEY else []) + cf_
+    elif provider == "openai":
+        # OpenAI를 고르면 OpenAI → Gemini → Cloudflare
+        engines = ["openai"] + (["gemini"] if config.GEMINI_API_KEY else []) + cf_
     elif provider == "cloudflare":
         engines = ["cloudflare"]
     for engine in engines:
