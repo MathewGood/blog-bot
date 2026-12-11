@@ -141,6 +141,13 @@ def claude_cost(model: str, in_tok: int, out_tok: int, searches: int) -> float:
     return (in_tok * pin + out_tok * pout) / 1e6 + searches * _WEB_SEARCH_PRICE
 
 
+def gemini_cost(model: str, in_tok: int, out_tok: int, ts: float = None) -> float:
+    pin, pout = _GEMINI_PRICE.get(model or "", _GEMINI_PRICE["gemini-3.5-flash-lite"])
+    if model == "gemini-3.8-flash" and (ts or time.time()) >= 1798729200:   # 2027-01-01 KST부터 2배
+        pin, pout = 1.50, 7.50
+    return (in_tok * pin + out_tok * pout) / 1e6
+
+
 def stats(days: int = 7) -> dict:
     """최근 N일 조사 단계 집계."""
     _prune()
@@ -164,10 +171,7 @@ def stats(days: int = 7) -> dict:
             p["cost"] += cost
             claude_cost_total += cost
         elif c["provider"] == "gemini":
-            pin, pout = _GEMINI_PRICE.get(c.get("model", ""), _GEMINI_PRICE["gemini-3.5-flash-lite"])
-            if c.get("model") == "gemini-3.8-flash" and c.get("ts", 0) >= 1798729200:   # 2027-01-01 KST부터 2배
-                pin, pout = 1.50, 7.50
-            p["cost"] += (c.get("in", 0) * pin + c.get("out", 0) * pout) / 1e6
+            p["cost"] += gemini_cost(c.get("model", ""), c.get("in", 0), c.get("out", 0), c.get("ts"))
         key = f'{c["provider"]}:{c["purpose"]}'
         q = by_purpose.setdefault(key, {"provider": c["provider"], "purpose": c["purpose"],
                                         "label": PURPOSE_LABEL.get(c["purpose"], c["purpose"]),

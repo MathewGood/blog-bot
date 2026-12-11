@@ -75,6 +75,8 @@ def _ask_luna(sources: str, post_text: str) -> list:
         raise RuntimeError(f"{config.OPENAI_PROMPT_MODEL} HTTP {r.status_code}: {r.text[:150]}")
     llm_guard.note_provider_ok("openai")
     d = r.json()
+    from . import spend
+    spend.add_openai_responses(d, config.OPENAI_PROMPT_MODEL)
     text = next(c["text"] for o in d.get("output", []) if o.get("type") == "message"
                 for c in o.get("content", []) if c.get("type") == "output_text")
     return json.loads(text).get("issues", [])

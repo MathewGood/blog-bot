@@ -696,7 +696,16 @@ async function loadStatus() {
     : (an.ok === false ? `Claude 크레딧 부족 → ${c.fallback_model}로 자동 전환` : "Claude API");
   const kb = c.kimi_balance;
   const kimiLabel = kb == null ? "" :
-    `<span><span class="dot ${kb >= 2 ? "ok" : "bad"}"></span>Kimi $${kb}${kb < 2 ? " (충전 필요)" : ""}</span>`;
+    `<span title="Kimi 실제 잔액 — 클릭하면 결제 페이지"><span class="dot ${kb >= 2 ? "ok" : "bad"}"></span><a href="https://platform.moonshot.ai/console/pay" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">Kimi 잔액 $${kb}</a>${kb < 2 ? " (충전 필요)" : ""}</span>`;
+  // 이번 달 사용액 (Claude·OpenAI·Gemini는 잔액 조회 API가 없어 blogbot이 집계한 사용액을 보여 준다)
+  const ms = c.month_spend || null;
+  const spendLink = (name, val, url, note) => ms == null ? "" :
+    `<span title="${name} 이번 달(${ms.month}) blogbot 사용액${ms.since ? " · " + ms.since + "부터 집계" : ""}${note ? " · " + note : ""} — 클릭하면 결제 페이지">` +
+    `<a href="${url}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${name} 이번 달 $${(val || 0).toFixed(2)}</a></span>`;
+  const spendLabels =
+    spendLink("Claude", ms && ms.claude, "https://platform.claude.com/settings/billing", "") +
+    spendLink("OpenAI", ms && ms.openai, "https://platform.openai.com/settings/organization/billing/overview", "") +
+    spendLink("Gemini", ms && ms.gemini, "https://console.cloud.google.com/billing", "Developer Program 크레딧에서 차감");
   const ps = c.provider_status || {};
   const provLabel = (key, name) => {
     const st = ps[key];
@@ -713,7 +722,7 @@ async function loadStatus() {
   $("#statusBar").innerHTML =
     `<span title="${an.reason || ""}"><span class="dot ${claudeOk ? "ok" : "bad"}"></span>${claudeLabel}` +
       (an.ok === false ? ` <a href="#" onclick="recheckClaude();return false" style="font-size:11px">재확인</a>` : "") +
-    `</span>` + kimiLabel + provLabel("openai", "OpenAI") + provLabel("cloudflare", "Cloudflare") + provLabel("kimi", "Kimi") + provLabel("gemini", "Gemini") + authLabel +
+    `</span>` + kimiLabel + spendLabels + provLabel("openai", "OpenAI") + provLabel("cloudflare", "Cloudflare") + provLabel("kimi", "Kimi") + provLabel("gemini", "Gemini") + authLabel +
     `<span><span class="dot ${c.pexels_key ? "ok" : "bad"}"></span>이미지</span>` +
     `<span><span class="dot ${c.news_login ? "ok" : "bad"}"></span>뉴스로그인</span>` +
     `<span><span class="dot ${c.naver_blog_id ? "ok" : "bad"}"></span>네이버(${c.naver_blog_id || "미설정"})</span>` +

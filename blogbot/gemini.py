@@ -139,6 +139,8 @@ def chat(prompt: str, system: str = "", max_tokens: int = 4000, json_mode: bool 
     out_tok = int(um.get("candidatesTokenCount") or 0) + int(um.get("thoughtsTokenCount") or 0)
     if purpose:
         usage_log.record("gemini", purpose, model, True, int(um.get("promptTokenCount") or 0), out_tok)
+    from . import spend
+    spend.add("gemini", usage_log.gemini_cost(model, int(um.get("promptTokenCount") or 0), out_tok))
     cands = data.get("candidates") or []
     if not cands:
         reason = (data.get("promptFeedback") or {}).get("blockReason", "응답 없음")

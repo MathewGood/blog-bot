@@ -1782,6 +1782,16 @@ _bind_host = "127.0.0.1"
 _kimi_bal_cache = {"t": 0.0, "val": None}
 
 
+def _month_spend():
+    """이번 달 Claude·OpenAI·Gemini 사용액(blogbot 집계, USD). 잔액 API가 없어 사용액으로 대신 보여 준다."""
+    from . import spend
+    try:
+        spend.backfill_from_usage_log()
+        return spend.month()
+    except Exception:
+        return None
+
+
 def _kimi_balance():
     """Kimi(Moonshot) 잔액(USD). 2분 캐시. 실패 시 None."""
     if not config.KIMI_API_KEY:
@@ -1876,6 +1886,7 @@ def api_config():
                      "public": __import__("blogbot.auth", fromlist=["x"]).is_public(request),
                      "public_url": config.PUBLIC_URL},
             "kimi_balance": _kimi_balance(),
+            "month_spend": _month_spend(),
             "anthropic": __import__("blogbot.llm_guard", fromlist=["status"]).status(),
             "provider_status": {
                 n: __import__("blogbot.llm_guard", fromlist=["x"]).provider_status(n)

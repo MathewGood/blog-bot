@@ -23,3 +23,4 @@ usage_log.jsonl
 .auth.tmp
 autopilot_schedule.json
 autopilot_schedule.tmp
+spend_month.json

@@ -150,6 +150,8 @@ def write_spec(section_text: str, title: str, category: str, planned_caption: st
         raise RuntimeError(f"{config.OPENAI_PROMPT_MODEL} HTTP {r.status_code}: {r.text[:150]}")
     llm_guard.note_provider_ok("openai")
     d = r.json()
+    from . import spend
+    spend.add_openai_responses(d, config.OPENAI_PROMPT_MODEL)
     text = next(c["text"] for o in d.get("output", []) if o.get("type") == "message"
                 for c in o.get("content", []) if c.get("type") == "output_text")
     spec = json.loads(text)
@@ -179,7 +181,10 @@ def draw(prompt: str, dest: Path) -> float:
     llm_guard.note_provider_ok("openai")
     d = r.json()
     dest.write_bytes(base64.b64decode(d["data"][0]["b64_json"]))
-    return _cost(config.OPENAI_IMAGE_MODEL, d.get("usage", {}))
+    cost = _cost(config.OPENAI_IMAGE_MODEL, d.get("usage", {}))
+    from . import spend
+    spend.add("openai", cost)
+    return cost
 
 
 def draw_gemini(prompt: str, dest: Path) -> float:
@@ -212,6 +217,8 @@ def draw_gemini(prompt: str, dest: Path) -> float:
     # 사용량 집계는 이미지 단가($30/1M)로 계산하므로, 텍스트 토큰은 같은 금액이 되게 환산해 넣는다
     usage_log.record("gemini", "image", model, True, int(um.get("promptTokenCount") or 0),
                      img_tok + round(txt_tok * 7.5 / 30), note=f"이미지 {img_tok}토큰")
+    from . import spend
+    spend.add("gemini", cost)
     parts = ((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
     data = next((p["inlineData"] for p in parts if p.get("inlineData")), None)
     if not data:

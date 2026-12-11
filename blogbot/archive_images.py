@@ -54,6 +54,8 @@ def _luna(instructions: str, content) -> dict:
     if r.status_code != 200:
         raise RuntimeError(f"{config.OPENAI_PROMPT_MODEL} HTTP {r.status_code}: {r.text[:150]}")
     d = r.json()
+    from . import spend
+    spend.add_openai_responses(d, config.OPENAI_PROMPT_MODEL)
     text = next(c["text"] for o in d.get("output", []) if o.get("type") == "message"
                 for c in o.get("content", []) if c.get("type") == "output_text")
     return json.loads(text)

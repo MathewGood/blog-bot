@@ -670,6 +670,8 @@ def _claude_search_loop(client, used_model, user_msg, messages, deadline, tot):
                     if time.time() > deadline:
                         raise TimeoutError(f"조사 시간 상한 {DEADLINE_SEC}초 초과")
                 response = stream.get_final_message()
+            from . import spend
+            spend.add_claude(response.usage, used_model)
             for i, v in enumerate(usage_log.claude_usage(response)):
                 tot[i] += v
         except anthropic.BadRequestError as e:

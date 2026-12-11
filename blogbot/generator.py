@@ -561,6 +561,8 @@ def _generate_with_claude(
 
     with client.messages.stream(**stream_kwargs) as stream:
         response = stream.get_final_message()
+    from . import spend
+    spend.add_claude(response.usage, selected_model)
 
     if response.stop_reason == "refusal":
         raise RuntimeError("모델이 이 요청을 거부했습니다. 기사 내용을 확인해 주세요.")
