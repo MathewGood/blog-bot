@@ -158,10 +158,14 @@ CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "")
 CF_IMAGE_MODEL = os.getenv("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
 # schnell은 1~4스텝용으로 만든 모델 — 8스텝은 뉴런만 더 쓴다(장당 ≈96→58뉴런, 하루 무료 ≈100→170장)
 CF_IMAGE_STEPS = int(os.getenv("CF_IMAGE_STEPS", "4"))
+# Gemini 이미지 (Nano Banana) — OpenAI가 실패·크레딧 소진이면 대신 그린다 (2026-12-11 사용자 결정).
+# 1K(1264x848, 3:2) 1장 ≈ $0.036(이미지 1,120토큰 × $30/1M + 소량 텍스트), 사고 수준 minimal이면 약 11초. 크레딧에서 차감.
+GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-nano-banana-2.1")
+GEMINI_IMAGE_SIZE = os.getenv("GEMINI_IMAGE_SIZE", "1K")
 IMAGE_PROVIDERS = (("openai", "AI 생성 (OpenAI · 장당 약 $0.01)"),
                    ("cloudflare", "AI 생성 무료 (Cloudflare FLUX)"),
                    ("stock", "무료 스톡 사진 (Pexels·Pixabay)"))
-# 사진 기본 공급원 (2026-11-22 사용자 결정: OpenAI — 실측 장당 약 $0.01). 실패하면 Cloudflare(무료) → 스톡 순으로 대체.
+# 사진 기본 공급원 (2026-11-22 사용자 결정: OpenAI — 실측 장당 약 $0.01). 실패하면 Gemini(크레딧) → Cloudflare(무료) → 스톡 순으로 대체.
 IMAGE_PROVIDER = os.getenv("IMAGE_PROVIDER", "openai")
 if IMAGE_PROVIDER == "openai" and not OPENAI_API_KEY:
     IMAGE_PROVIDER = "cloudflare"

@@ -23,11 +23,13 @@ KEEP_DAYS = 60   # 이보다 오래된 줄은 집계 때 무시하고, 가끔 �
 _CLAUDE_PRICE = {"claude-haiku-4-5": (1.00, 5.00), "claude-haiku-5-5": (0.10, 0.50)}   # $/1M (입력, 출력)
 _WEB_SEARCH_PRICE = 10.0 / 1000                       # $/회
 _GEMINI_PRICE = {"gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite": (0.25, 1.50),
-                 "gemini-3.8-flash": (0.75, 3.75)}   # $/1M (2026-12 공식, 출력에 사고 토큰 포함)
+                 "gemini-3.8-flash": (0.75, 3.75),
+                 "gemini-nano-banana-2.1": (1.50, 30.00)}   # 이미지: 텍스트 토큰은 기록할 때 이미지 단가로 환산   # $/1M (2026-12 공식, 출력에 사고 토큰 포함)
 
 PURPOSE_LABEL = {
     "queries": "검색어 만들기",
     "write": "글쓰기",
+    "image": "사진 생성",
     "search": "웹 검색(Search Pro)",
     "fetch": "페이지 본문 가져오기",
     "brief": "조사 요약 작성",

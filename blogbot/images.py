@@ -230,7 +230,9 @@ def fetch_images_for_post(post: dict, draft_dir: Path, log=None, provider: str =
 
     engines = []
     if provider == "openai":
-        engines = ["openai"] + (["cloudflare"] if config.cloudflare_ready() else [])
+        # OpenAI가 실패·소진되면 Gemini(크레딧) → Cloudflare(무료) 순서로 (2026-12-11 사용자 결정)
+        engines = (["openai"] + (["gemini"] if config.GEMINI_API_KEY else [])
+                   + (["cloudflare"] if config.cloudflare_ready() else []))
     elif provider == "cloudflare":
         engines = ["cloudflare"]
     for engine in engines:
@@ -260,7 +262,7 @@ def _ai_fill(post, plans, img_dir, results, engine, _emit) -> dict:
     todo = [i for i in range(len(plans)) if i not in results]
     jobs = [(_section_context(post, plans[i].get("after_section", 0)), post.get("title", ""),
              category, plans[i], img_dir / f"img{i + 1}.jpg", post.get("audience", "women")) for i in todo]
-    model = config.CF_IMAGE_MODEL.split("/")[-1] if engine == "cloudflare" else config.OPENAI_IMAGE_MODEL
+    model = ai_images.model_for(engine)
     _emit(f"  · AI 사진 {len(jobs)}장 생성 중 ({model}, 동시 3장)")
     total, n_ai = 0.0, 0
     for i, res in zip(todo, ai_images.make_many(jobs, engine=engine)):

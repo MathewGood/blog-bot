@@ -24,10 +24,16 @@ from . import config, llm_guard
 API = "https://api.openai.com/v1"
 AI_CREDIT = "AI 생성 이미지 (OpenAI)"
 CF_CREDIT = "AI 생성 이미지 (Cloudflare FLUX)"
+GEMINI_CREDIT = "AI 생성 이미지 (Google Gemini)"
 
 
 def credit_for(engine: str) -> str:
-    return CF_CREDIT if engine == "cloudflare" else AI_CREDIT
+    return {"cloudflare": CF_CREDIT, "gemini": GEMINI_CREDIT}.get(engine, AI_CREDIT)
+
+
+def model_for(engine: str) -> str:
+    return {"cloudflare": config.CF_IMAGE_MODEL.split("/")[-1],
+            "gemini": config.GEMINI_IMAGE_MODEL}.get(engine, config.OPENAI_IMAGE_MODEL)
 
 # 1M 토큰당 단가 — 비용 로그용 (2026-10 공식 가격표 기준)
 _PRICE = {
@@ -176,6 +182,55 @@ def draw(prompt: str, dest: Path) -> float:
     return _cost(config.OPENAI_IMAGE_MODEL, d.get("usage", {}))
 
 
+def draw_gemini(prompt: str, dest: Path) -> float:
+    """Gemini 이미지 모델(Nano Banana)로 3:2 가로 사진을 그린다. 비용$ 반환. 실패하면 예외."""
+    from . import usage_log
+
+    model = config.GEMINI_IMAGE_MODEL
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"responseModalities": ["IMAGE"],
+                                 "imageConfig": {"aspectRatio": "3:2", "imageSize": config.GEMINI_IMAGE_SIZE},
+                                 "thinkingConfig": {"thinkingLevel": "minimal"}}}
+    r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                      headers={"x-goog-api-key": config.GEMINI_API_KEY, "Content-Type": "application/json"},
+                      json=body, timeout=180)
+    if r.status_code != 200:
+        usage_log.record("gemini", "image", model, ok=False, note=f"HTTP {r.status_code}")
+        llm_guard.note_provider_error("gemini", r.status_code, r.text)
+        msg = r.text[:200]
+        try:
+            msg = r.json()["error"]["message"][:200]
+        except Exception:
+            pass
+        raise RuntimeError(f"{model} HTTP {r.status_code}: {msg}")
+    d = r.json()
+    um = d.get("usageMetadata") or {}
+    img_tok = sum(int(x.get("tokenCount") or 0) for x in um.get("candidatesTokensDetails") or []
+                  if x.get("modality") == "IMAGE")
+    txt_tok = int(um.get("candidatesTokenCount") or 0) - img_tok + int(um.get("thoughtsTokenCount") or 0)
+    cost = (int(um.get("promptTokenCount") or 0) * 1.50 + img_tok * 30.0 + txt_tok * 7.50) / 1e6
+    # 사용량 집계는 이미지 단가($30/1M)로 계산하므로, 텍스트 토큰은 같은 금액이 되게 환산해 넣는다
+    usage_log.record("gemini", "image", model, True, int(um.get("promptTokenCount") or 0),
+                     img_tok + round(txt_tok * 7.5 / 30), note=f"이미지 {img_tok}토큰")
+    parts = ((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+    data = next((p["inlineData"] for p in parts if p.get("inlineData")), None)
+    if not data:
+        reason = (d.get("candidates") or [{}])[0].get("finishReason") or (d.get("promptFeedback") or {}).get("blockReason")
+        raise RuntimeError(f"Gemini 응답에 이미지가 없음 ({reason})")
+    llm_guard.note_provider_ok("gemini")
+    raw = base64.b64decode(data["data"])
+    if "jpeg" in data.get("mimeType", "") or "jpg" in data.get("mimeType", ""):
+        dest.write_bytes(raw)
+    else:  # PNG 등은 JPEG로 바꿔 저장 (macOS sips)
+        import subprocess
+
+        tmp = dest.with_suffix(".src")
+        tmp.write_bytes(raw)
+        subprocess.run(["sips", "-s", "format", "jpeg", str(tmp), "--out", str(dest)], capture_output=True, timeout=60)
+        tmp.unlink(missing_ok=True)
+    return cost
+
+
 def draw_cloudflare(prompt: str, dest: Path) -> float:
     """Cloudflare Workers AI(FLUX)로 그린다. 무료 할당(하루 10,000 뉴런) 안에서는 0원.
 
@@ -222,7 +277,7 @@ def make_one(section_text: str, title: str, category: str, plan: dict, dest: Pat
         spec, c1 = {"prompt": f"{plan.get('query_en', title)}. {_STYLE[_style_key(category)]} "
                               "No text, no logos, no identifiable people. Any people shown must look Korean/Northeast Asian.",
                     "caption": plan.get("caption", "")}, 0.0
-    c2 = draw_cloudflare(spec["prompt"], dest) if engine == "cloudflare" else draw(spec["prompt"], dest)
+    c2 = {"cloudflare": draw_cloudflare, "gemini": draw_gemini}.get(engine, draw)(spec["prompt"], dest)
     return {"caption": (spec.get("caption") or plan.get("caption", "")).strip(),
             "cost": c1 + c2, "seconds": time.time() - t, "engine": engine}
 
