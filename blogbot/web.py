@@ -445,6 +445,8 @@ def _run_generation(job_id: str, text: str, category: str, note: str,
 
         prefix = f"{source_label} · " if source_label else ""
         _log(job_id, f"✍ {prefix}글 생성 중... (모델: {used_model})")
+        if category == "history" and not gen_mode and not creative:
+            _log(job_id, "  · 역사 글: 원문 충실 모드 (원문 내용·흐름대로, 분량은 원문에 맞춤, 검색 자료는 사실 확인용)")
         post = generator.generate_post(
             text, category, note, model=used_model, research_brief=research_brief, audience=audience,
             mode=gen_mode or ("story" if creative else "feature"),

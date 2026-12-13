@@ -120,6 +120,11 @@ def _story_mode() -> bool:
     return getattr(_AUD, "mode", "feature") == "story"
 
 
+def _faithful_mode() -> bool:
+    """역사 카테고리 기사 글 — 원문에 충실하게(한국 섹션·돈 분석·분량 확장 없음, 검색 자료는 사실 확인용). 2026-12-13 사용자 결정."""
+    return getattr(_AUD, "faithful", False)
+
+
 def _pann_mode() -> bool:
     """판 인기글 — 사연을 일부 발췌해 사회적 관점으로 해설하는 글(각색 이야기가 아님)."""
     return getattr(_AUD, "mode", "feature") == "pann"
@@ -138,6 +143,8 @@ def _style_text() -> str:
         a, b = style.index("## 페르소나"), style.index("## 잡지 피처의 문법")
         worker = (config.ROOT / "prompts" / _PERSONA_FILE[_audience()]).read_text(encoding="utf-8")
         style = style[:a] + worker + "\n" + style[b:]
+    if _faithful_mode():
+        return style + "\n" + (config.ROOT / "prompts" / "history_faithful.md").read_text(encoding="utf-8")
     # 트렌드·뉴스 해설은 돈과 자본의 흐름으로 원인·전망을 분석한다
     money = (config.ROOT / "prompts" / "money_lens.md").read_text(encoding="utf-8")
     who = _STORY_AUD.get(_audience(), _STORY_AUD["women"])[0]
@@ -173,6 +180,17 @@ def _research_block(research_brief: str) -> str:
     if not research_brief:
         return ""
     brief = research_brief[:8000]  # 5,000자 내외 작성을 위해 자료를 넉넉히 전달
+    if _faithful_mode():
+        return f"""
+
+<research>
+{brief}
+</research>
+
+지침(역사 글 — 원문 충실): 위 <research>는 **사실 확인용**이다.
+- 본문 내용은 원문 기사에서만 가져온다. <research>의 사실·수치·일화를 본문에 새로 보태지 마라.
+- <research>는 원문에 나온 인명·지명·연도·용어의 한국어 표기와 정확성을 확인하는 데만 쓴다.
+- 원문과 <research>가 어긋나면 단정하지 말고 원문의 서술을 따르되 표현을 조심스럽게 한다."""
     return f"""
 
 <research>
@@ -184,6 +202,20 @@ def _research_block(research_brief: str) -> str:
 - 항목 대부분을 실제로 활용해 섹션을 채워라. 분량(5,000자 내외)은 이 자료로 채우는 것이다.
 - 출처 기관명은 "질병관리청에 따르면"처럼 문장 안에서 자연스럽게 언급해도 좋다.
 - 원문 기사와 <research>에 없는 수치·사실은 절대 지어내지 마라."""
+
+
+def _faithful_note(article_text: str = "") -> str:
+    """역사 원문 충실 모드 지시 + 원문 길이로 잡은 분량 기준 (영문은 한국어로 옮기면 글자 수가 약 절반)."""
+    if not _faithful_mode():
+        return ""
+    n = len(article_text or "")
+    hangul = len(re.findall(r"[가-힣]", article_text or ""))
+    lo, hi = (0.8, 1.0) if n and hangul / n > 0.3 else (0.45, 0.6)
+    lo_c, hi_c = max(1500, round(n * lo, -2)), max(2000, round(n * hi, -2))
+    return ("\n**역사 글 — 원문 충실 모드**: 원문을 문단 순서대로 따라가며, 문단마다 나오는 사건·인물·연도·수치·"
+            "인용·일화를 **하나도 빠뜨리지 말고** 담으세요(곁가지로 보이는 사실·다른 장소 사례·인용문도 포함). "
+            "원문에 없는 사실·한국 섹션·돈 분석을 덧붙이지 마세요. 5,000자 규칙은 적용하지 않습니다. "
+            f"분량은 원문 길이에 맞춰 본문 약 {lo_c:,.0f}~{hi_c:,.0f}자가 적당합니다 — 원문을 다 담으면 자연히 이 정도가 됩니다.")
 
 
 MIN_BODY_CHARS = 4500   # 이보다 짧으면 확장 패스를 돌린다 (최대 2회)
@@ -281,6 +313,8 @@ def generate_post(*args, audience: str = "women", mode: str = "feature", **kwarg
     audience = audience if audience in config.AUDIENCES else "women"
     _AUD.v = audience
     _AUD.mode = mode if mode in ("feature", "story", "pann") else "feature"
+    category = kwargs.get("category", args[1] if len(args) > 1 else "")
+    _AUD.faithful = _AUD.mode == "feature" and category == "history"
     try:
         post = _generate_post(*args, **kwargs)
         post["audience"] = audience
@@ -297,6 +331,7 @@ def generate_post(*args, audience: str = "women", mode: str = "feature", **kwarg
     finally:
         _AUD.v = "women"
         _AUD.mode = "feature"
+        _AUD.faithful = False
 
 
 _HL_PROMPT = """한국 블로그(독자: {audience}) 글의 섹션별 '강조 문구'를 쓴다.
@@ -475,6 +510,8 @@ def _expand_if_short(post: dict, selected_model: str, research_brief: str | None
                       log=None, material_chars: int = None) -> dict:
     """목표 분량에 못 미치면 같은 모델로 한 번 더 늘린다. 실패하면 원본을 그대로 쓴다."""
     started_at = body_chars(post)
+    if _faithful_mode():
+        return post   # 역사 글은 원문 분량에 맞춘다 — 늘리려고 덧붙이지 않는다
     # 각색 글은 자료가 짧은 게 정상이고 지어낼 사실도 없으므로 자료 길이와 무관하게 확장한다
     if (not (_story_mode() or _pann_mode()) and material_chars is not None and material_chars < MIN_MATERIAL_FOR_EXPAND
             and started_at < MIN_BODY_CHARS):
@@ -534,7 +571,7 @@ def _generate_with_claude(
     user_msg = f"""카테고리: {category_ko}
 
 아래는 참고할 원문 기사입니다. 이 기사를 소재로 문체 가이드에 따라
-블로그 글을 작성해 주세요. 번역이 아니라 재구성입니다.
+블로그 글을 작성해 주세요. 번역이 아니라 재구성입니다.{_faithful_note(article_text)}
 {f"추가 요청사항: {extra_note}" if extra_note else ""}
 
 <article>
@@ -681,7 +718,7 @@ def _compat_prompts(article_text: str, category_ko: str, extra_note: str,
 
     user_msg = f"""카테고리: {category_ko}
 
-아래 원문 기사를 소재로 블로그 글을 재구성해 주세요. 번역이 아닙니다.
+아래 원문 기사를 소재로 블로그 글을 재구성해 주세요. 번역이 아닙니다.{_faithful_note(article_text)}
 {f"추가 요청사항: {extra_note}" if extra_note else ""}
 
 <article>
