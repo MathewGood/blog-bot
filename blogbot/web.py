@@ -1787,7 +1787,9 @@ def _month_spend():
     from . import spend
     try:
         spend.backfill_from_usage_log()
-        return spend.month()
+        out = spend.month()
+        out["gemini_credit"] = spend.gemini_credit()
+        return out
     except Exception:
         return None
 
@@ -1823,6 +1825,20 @@ def api_usage_stats():
     except ValueError:
         days = 7
     return jsonify(usage_log.stats(days))
+
+
+@app.post("/api/gemini-credit")
+def api_gemini_credit():
+    """Google Cloud 콘솔에서 본 Gemini 크레딧 잔액(원)으로 추정 잔액을 다시 맞춘다."""
+    from . import spend
+    try:
+        krw = float(str((request.get_json(silent=True) or {}).get("krw", "")).replace(",", "").replace("₩", ""))
+    except ValueError:
+        return jsonify({"error": "숫자를 입력해 주세요"}), 400
+    if not 0 <= krw < 100_000_000:
+        return jsonify({"error": "범위를 벗어난 금액"}), 400
+    spend.set_gemini_credit(krw)
+    return jsonify({"ok": True, "credit": spend.gemini_credit()})
 
 
 @app.post("/api/provider-reset")

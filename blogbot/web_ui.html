@@ -29,11 +29,13 @@
   }
   header {
     background: var(--card); border-bottom: 1px solid var(--line);
-    padding: 14px 24px; display: flex; align-items: center; gap: 16px;
+    padding: 14px 24px; display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap;
     position: sticky; top: 0; z-index: 10;
   }
   header h1 { font-size: 17px; margin: 0; }
-  header .status { font-size: 12px; color: var(--sub); margin-left: auto; display:flex; gap:12px; align-items:center; }
+  header .status { font-size: 12px; color: var(--sub); display:flex; gap:6px 12px; align-items:center; flex-wrap: wrap;
+                   order: 3; width: 100%; }   /* 잔액·사용액 표시가 늘어 상태 줄은 아랫줄 전체 폭으로 */
+  header .status > span { white-space: nowrap; }
   header .ext-badge {
     background: var(--accent-soft); color: var(--accent);
     padding: 3px 10px; border-radius: 12px; font-weight: 600; font-size: 11px;
@@ -699,13 +701,25 @@ async function loadStatus() {
     `<span title="Kimi 실제 잔액 — 클릭하면 결제 페이지"><span class="dot ${kb >= 2 ? "ok" : "bad"}"></span><a href="https://platform.moonshot.ai/console/pay" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">Kimi 잔액 $${kb}</a>${kb < 2 ? " (충전 필요)" : ""}</span>`;
   // 이번 달 사용액 (Claude·OpenAI·Gemini는 잔액 조회 API가 없어 blogbot이 집계한 사용액을 보여 준다)
   const ms = c.month_spend || null;
+  const won = v => "₩" + Math.round(v || 0).toLocaleString("ko-KR");
+  const geminiLabel = () => {
+    if (ms == null) return "";
+    const gc = ms.gemini_credit || {};
+    const left = gc.left_krw;
+    const tip = `Gemini 크레딧 추정 잔액 = ${gc.base_at ? gc.base_at + " 콘솔 잔액 " + won(gc.base_krw) : "기준 잔액 미입력"} − 그 뒤 blogbot 사용액 (환율 ₩${gc.rate}/$) · blogbot 밖 사용은 빠짐 — 클릭하면 Google Cloud 결제 페이지`;
+    const main = left == null ? `Gemini 이번 달 ${won(gc.month_krw)}`
+      : `Gemini 크레딧 약 ${won(left)} 남음 · 이번 달 ${won(gc.month_krw)}`;
+    return `<span title="${tip}">` + (left == null ? "" : `<span class="dot ${left >= 10000 ? "ok" : "bad"}"></span>`) +
+      `<a href="https://console.cloud.google.com/billing" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${main}</a> ` +
+      `<a href="#" onclick="setGeminiCredit();return false" style="font-size:11px" title="콘솔에 보이는 실제 크레딧 잔액을 입력해 맞춥니다">${left == null ? "잔액 입력" : "맞춤"}</a></span>`;
+  };
   const spendLink = (name, val, url, note) => ms == null ? "" :
     `<span title="${name} 이번 달(${ms.month}) blogbot 사용액${ms.since ? " · " + ms.since + "부터 집계" : ""}${note ? " · " + note : ""} — 클릭하면 결제 페이지">` +
     `<a href="${url}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${name} 이번 달 $${(val || 0).toFixed(2)}</a></span>`;
   const spendLabels =
     spendLink("Claude", ms && ms.claude, "https://platform.claude.com/settings/billing", "") +
     spendLink("OpenAI", ms && ms.openai, "https://platform.openai.com/settings/organization/billing/overview", "") +
-    spendLink("Gemini", ms && ms.gemini, "https://console.cloud.google.com/billing", "Developer Program 크레딧에서 차감");
+    geminiLabel();
   const ps = c.provider_status || {};
   const provLabel = (key, name) => {
     const st = ps[key];
@@ -815,6 +829,15 @@ function toggleUsage() {
     ...(u.by_purpose || []).map(p => `· [${p.provider}] ${p.label}: ${p.calls}회` + (p.fail ? ` (실패 ${p.fail})` : "")),
   ];
   alert(lines.join("\n"));
+}
+
+async function setGeminiCredit() {
+  const v = prompt("Google Cloud 콘솔 → 결제 → 크레딧에 보이는 Gemini 크레딧 남은 금액(원)을 입력하세요", "");
+  if (v == null || !v.trim()) return;
+  const r = await fetch("/api/gemini-credit", { method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ krw: v }) });
+  if (!r.ok) { alert((await r.json()).error || "저장 실패"); return; }
+  loadStatus();
 }
 
 async function resetProvider(name) {

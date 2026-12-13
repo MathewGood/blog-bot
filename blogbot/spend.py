@@ -42,8 +42,10 @@ def add(provider: str, usd: float):
             data = _load()
             m = data.setdefault(_month(), {})
             m[provider] = round(m.get(provider, 0.0) + float(usd), 6)
+            tot = data.setdefault("_total", {})   # 누적(월 무관) — 크레딧 추정 잔액 계산용
+            tot[provider] = round(tot.get(provider, 0.0) + float(usd), 6)
             # 최근 13개월만 남긴다
-            for k in sorted(data)[:-13]:
+            for k in sorted(k for k in data if not k.startswith("_"))[:-13]:
                 data.pop(k, None)
             FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     except Exception:
@@ -58,6 +60,56 @@ def month(key: str = None) -> dict:
     out = {p: round(m.get(p, 0.0), 2) for p in PROVIDERS}
     out["month"] = key
     out["since"] = data.get("_since", "")
+    return out
+
+
+_fx_cache = {"t": 0.0, "val": None}
+
+
+def usd_krw() -> float:
+    """달러→원 환율. 공개 환율 API(키 불필요)에서 12시간마다 갱신, 실패하면 USD_KRW(기본 1400)."""
+    import os
+    import time
+
+    import requests
+
+    fixed = os.getenv("USD_KRW")
+    if fixed:
+        return float(fixed)
+    now = time.time()
+    if _fx_cache["val"] and now - _fx_cache["t"] < 12 * 3600:
+        return _fx_cache["val"]
+    try:
+        r = requests.get("https://open.er-api.com/v6/latest/USD", timeout=6)
+        val = float(r.json()["rates"]["KRW"])
+        _fx_cache.update(t=now, val=val)
+        return val
+    except Exception:
+        return _fx_cache["val"] or 1400.0
+
+
+def set_gemini_credit(krw: float):
+    """사용자가 Google Cloud 콘솔에서 본 크레딧 잔액(원)을 기준점으로 저장한다."""
+    with _lock:
+        data = _load()
+        data["_gemini_credit"] = {
+            "krw": round(float(krw)),
+            "at": dt.datetime.now(_KST).strftime("%Y-%m-%d %H:%M"),
+            "total_at": data.get("_total", {}).get("gemini", 0.0),
+        }
+        FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def gemini_credit() -> dict:
+    """Gemini 크레딧 추정 잔액(원) = 기준 잔액 − 그 뒤 blogbot 사용액×환율. 기준이 없으면 None."""
+    data = _load()
+    base = data.get("_gemini_credit")
+    rate = usd_krw()
+    out = {"rate": round(rate, 1),
+           "month_krw": round(data.get(_month(), {}).get("gemini", 0.0) * rate)}
+    if base:
+        used = data.get("_total", {}).get("gemini", 0.0) - base.get("total_at", 0.0)
+        out.update(left_krw=round(base["krw"] - used * rate), base_krw=base["krw"], base_at=base["at"])
     return out
 
 
@@ -123,4 +175,5 @@ def backfill_from_usage_log():
         data["_since"] = dt.datetime.now(_KST).strftime("%Y-%m-%d")
         m = data.setdefault(_month(), {})
         m["gemini"] = round(m.get("gemini", 0.0) + total, 6)
+        data.setdefault("_total", {})["gemini"] = round(data.get("_total", {}).get("gemini", 0.0) + total, 6)
         FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
