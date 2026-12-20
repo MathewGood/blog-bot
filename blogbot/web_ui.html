@@ -287,10 +287,9 @@
         <button class="act" onclick="loadTopics()">글감 불러오기 (NYT·BBC·Guardian)</button>
         <button class="ghost" id="newsLoginBtn" onclick="newsLogin()">🔑 뉴스 로그인</button>
       </div>
-      <p id="topicHint">기사를 고르고 "이 주제로 자동 작성"을 누르면 본문을 가져와 바로 글을 만듭니다.
-         BBC·Guardian 등 공개 기사는 클릭 한 번으로 완성됩니다.
-         <b>NYT는 서버 접근을 차단</b>하므로 기사가 새 탭에서 열립니다 — 본문을 복사해 ② 탭에 붙여넣으세요
-         (PC에서는 Chrome 확장이 자동 처리).</p>
+      <p id="topicHint">최신 기사가 위에 나옵니다. 기사를 고르고 "이 주제로 자동 작성"을 누르면 바로 글을 만듭니다.
+         <b>NYT</b>는 본문을 가져와 쓰고(본문을 못 가져오면 기사가 새 탭에서 열립니다 — 본문을 복사해 ② 탭에 붙여넣으세요),
+         <b>BBC·Guardian</b>은 본문 없이 제목·요약으로 주제를 잡아 공개 자료 조사로 씁니다.</p>
     </div>
     <div id="topicList"></div>
   </section>
@@ -861,6 +860,17 @@ function copyUrl(elId) {
 }
 
 // ① 글감
+// 기사 날짜(한국 시각 'YYYY-MM-DD HH:MM') → "12/20 (일) 14:30 · 3시간 전"
+function topicDate(d) {
+  const t = new Date(d.replace(" ", "T") + ":00+09:00");
+  if (isNaN(t)) return d;
+  const wd = "일월화수목금토"[t.getDay()];
+  const mins = Math.round((Date.now() - t) / 60000);
+  const ago = mins < 60 ? `${Math.max(mins, 0)}분 전` : mins < 1440 ? `${Math.round(mins / 60)}시간 전` : `${Math.round(mins / 1440)}일 전`;
+  const thisYear = d.slice(0, 4) === String(new Date().getFullYear());
+  return `${thisYear ? "" : d.slice(0, 4) + "/"}${+d.slice(5, 7)}/${+d.slice(8, 10)} (${wd}) ${d.slice(11, 16)} · ${ago}`;
+}
+
 async function loadTopics() {
   $("#topicList").innerHTML = '<div class="card"><p>불러오는 중...</p></div>';
   const cat = $("#topicCat").value;
@@ -869,6 +879,7 @@ async function loadTopics() {
   $("#topicList").innerHTML = items.map((t, i) => `
     <div class="card">
       <div class="topic-title"><span class="badge">${t.source || "NYT"}</span> ${t.title}</div>
+      <div class="muted" style="font-size:12px">${t.date ? "🗓 " + topicDate(t.date) : "날짜 정보 없음"}</div>
       <p>${t.summary}</p>${t.summary_only ? '<p class="muted" style="font-size:12px">제목·요약으로 주제만 잡고 공개 자료 조사로 작성합니다 (기사 본문은 가져오지 않음)</p>' : ''}
       <div class="row">
         <a href="${t.link}" target="blogbotArticle">기사 열기 ↗</a>

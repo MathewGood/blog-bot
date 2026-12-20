@@ -387,42 +387,52 @@ def api_news_login():
 
 @app.get("/api/topics")
 def api_topics():
-    import feedparser
-
+    """글감 목록 — NYT + BBC·Guardian(제목·요약만). 기사 날짜를 붙이고 최신 기사부터 보여 준다."""
+    import calendar
+    import datetime as _dt
     import html as htmllib
+
+    import feedparser
 
     category = request.args.get("category", "life")
     limit = int(request.args.get("limit", 12))
-    items = []
-    for feed_url in config.NYT_FEEDS.get(category, []):
-        feed = feedparser.parse(feed_url)
-        for e in feed.entries:
-            if len(items) >= limit:
-                break
-            items.append(
-                {
-                    "title": e.title,
-                    "summary": getattr(e, "summary", "")[:300],
-                    "link": e.link,
-                    "source": "NYT",
-                }
-            )
-    # BBC·Guardian: RSS의 제목·요약만 쓴다 (본문은 가져오지 않음 — 글은 공개 자료 조사로 작성)
+    kst = _dt.timezone(_dt.timedelta(hours=9))
     clean = lambda s: re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
-    for source, feed_url in config.EXTRA_FEEDS.get(category, []):
+
+    def stamp(e):
+        """RSS 발행 시각(UTC) → epoch초. 없으면 0 (목록 맨 아래로)."""
+        t = e.get("published_parsed") or e.get("updated_parsed")
+        return calendar.timegm(t) if t else 0
+
+    def entries(feed_url):
         try:
             r = requests.get(feed_url, timeout=12, headers={"User-Agent": "Mozilla/5.0 blogbot-rss"})
-            feed = feedparser.parse(r.content)
+            return feedparser.parse(r.content).entries
         except Exception:
-            continue
-        for e in feed.entries[:config.EXTRA_FEED_LIMIT]:
-            items.append({
-                "title": clean(e.get("title", "")),
-                "summary": clean(e.get("summary", ""))[:300],
-                "link": e.get("link", ""),
-                "source": source,
-                "summary_only": True,
-            })
+            return []
+
+    # NYT: 분야의 모든 피드를 모아 최신순으로 limit편 (예전엔 첫 피드에서만 채워졌음)
+    nyt, seen = [], set()
+    for feed_url in config.NYT_FEEDS.get(category, []):
+        for e in entries(feed_url):
+            link = e.get("link", "")
+            if not link or link in seen:
+                continue
+            seen.add(link)
+            nyt.append({"title": clean(e.get("title", "")), "summary": clean(e.get("summary", ""))[:300],
+                        "link": link, "source": "NYT", "ts": stamp(e)})
+    nyt.sort(key=lambda x: x["ts"], reverse=True)
+    items = nyt[:limit]
+    # BBC·Guardian: RSS의 제목·요약만 쓴다 (본문은 가져오지 않음 — 글은 공개 자료 조사로 작성)
+    for source, feed_url in config.EXTRA_FEEDS.get(category, []):
+        es = sorted(entries(feed_url), key=stamp, reverse=True)[:config.EXTRA_FEED_LIMIT]
+        for e in es:
+            items.append({"title": clean(e.get("title", "")), "summary": clean(e.get("summary", ""))[:300],
+                          "link": e.get("link", ""), "source": source, "summary_only": True, "ts": stamp(e)})
+    items.sort(key=lambda x: x["ts"], reverse=True)   # 최신 기사가 위로
+    for it in items:
+        it["date"] = (_dt.datetime.fromtimestamp(it["ts"], kst).strftime("%Y-%m-%d %H:%M")
+                      if it["ts"] else "")
     return jsonify(items)
 
 
