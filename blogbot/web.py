@@ -389,6 +389,8 @@ def api_news_login():
 def api_topics():
     import feedparser
 
+    import html as htmllib
+
     category = request.args.get("category", "life")
     limit = int(request.args.get("limit", 12))
     items = []
@@ -402,8 +404,25 @@ def api_topics():
                     "title": e.title,
                     "summary": getattr(e, "summary", "")[:300],
                     "link": e.link,
+                    "source": "NYT",
                 }
             )
+    # BBC·Guardian: RSS의 제목·요약만 쓴다 (본문은 가져오지 않음 — 글은 공개 자료 조사로 작성)
+    clean = lambda s: re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+    for source, feed_url in config.EXTRA_FEEDS.get(category, []):
+        try:
+            r = requests.get(feed_url, timeout=12, headers={"User-Agent": "Mozilla/5.0 blogbot-rss"})
+            feed = feedparser.parse(r.content)
+        except Exception:
+            continue
+        for e in feed.entries[:config.EXTRA_FEED_LIMIT]:
+            items.append({
+                "title": clean(e.get("title", "")),
+                "summary": clean(e.get("summary", ""))[:300],
+                "link": e.get("link", ""),
+                "source": source,
+                "summary_only": True,
+            })
     return jsonify(items)
 
 
@@ -411,7 +430,8 @@ def _run_generation(job_id: str, text: str, category: str, note: str,
                     used_model: str, do_research: bool, source_label: str = "",
                     image_provider: str = None, force_proofread: bool = False,
                     audience: str = "women", creative: bool = False, seo_hint: str = "",
-                    gen_mode: str = "", excerpts: list = None, source_ref: str = ""):
+                    gen_mode: str = "", excerpts: list = None, source_ref: str = "",
+                    topic_ref: dict = None):
     """조사 → 글 생성 → 이미지 선별 → 초안 저장. (스레드에서 실행)
 
     Anthropic 크레딧이 부족하면 조사·비전 선별·교정은 생략하고,
@@ -442,6 +462,13 @@ def _run_generation(job_id: str, text: str, category: str, note: str,
                 _log(job_id, "⚠ 조사 생략 (Anthropic 크레딧 부족) — 원문만으로 진행")
             except Exception as e:
                 _log(job_id, f"⚠ 조사 실패({str(e)[:80]}) — 원문만으로 진행")
+        if topic_ref and not research_brief:
+            # 제목·요약 글감은 조사 자료가 곧 내용이다 — 자료 없이 쓰면 사실을 지어내게 된다
+            _log(job_id, f"✗ {topic_ref['source']} 글감은 조사 자료로 쓰는데 조사 결과가 없어 중단합니다. 잠시 뒤 다시 시도해 주세요.")
+            _finish(job_id, "error")
+            return
+        if topic_ref:
+            _log(job_id, f"  · {topic_ref['source']} 글감: 기사 본문 없이 제목·요약으로 주제를 잡고 조사 자료로 작성합니다")
 
         prefix = f"{source_label} · " if source_label else ""
         _log(job_id, f"✍ {prefix}글 생성 중... (모델: {used_model})")
@@ -478,6 +505,10 @@ def _run_generation(job_id: str, text: str, category: str, note: str,
             fixed, dropped, kept = stories_mod.restore_excerpts(post, excerpts or [])
             _log(job_id, f"  ✓ 발췌문 {kept}/{len(excerpts or [])}개 본문 인용 (원문 복구 {fixed}곳 · 지어낸 인용 삭제 {dropped}곳)")
             post["source_line"] = (config.PANN_NOTICE + (f" 출처: {source_ref}" if source_ref else "")).strip()
+
+        if topic_ref:
+            src_name = {"BBC": "BBC News", "Guardian": "The Guardian"}.get(topic_ref["source"], topic_ref["source"])
+            post["source_line"] = f"참고: {topic_ref['title']} — {src_name}" + (f" ({topic_ref['link']})" if topic_ref["link"] else "")
 
         # 자료 대조 사실 검증 — 자료에 없는 연도·수치·장소·기간을 고치거나 지운다 (각색 이야기는 제외)
         if creative:
@@ -548,7 +579,23 @@ def api_generate():
     valid_models = {m[0] for m in config.AVAILABLE_MODELS}
     if model and model not in valid_models:
         return jsonify({"error": f"지원하지 않는 모델: {model}"}), 400
-    if len(text) < 200:
+    topic_ref = None
+    if data.get("summary_only"):
+        # BBC·Guardian 글감: 제목·요약만으로 주제를 잡고 내용은 공개 자료 조사로 채운다 (조사 필수)
+        t = data.get("topic") or {}
+        topic_ref = {"source": str(t.get("source", ""))[:20], "title": str(t.get("title", ""))[:300],
+                     "summary": str(t.get("summary", ""))[:600], "link": str(t.get("link", ""))[:500]}
+        if len(topic_ref["title"]) < 5:
+            return jsonify({"error": "글감 제목이 없습니다."}), 400
+        text = (f"[글감: {topic_ref['source']} 기사의 제목·요약만 제공됨 — 원문 본문 없음]\n"
+                f"제목: {topic_ref['title']}\n요약: {topic_ref['summary']}")
+        note = (f"이 자료는 {topic_ref['source']} 기사의 제목·요약뿐이다. 기사 본문을 옮기거나 요약 문장을 번역해 쓰지 말고, "
+                "주제만 빌려 <research> 조사 자료로 내용을 채워라. 요약에 나온 사실·수치를 쓸 때는 "
+                f"'{ {'BBC': '영국 BBC', 'Guardian': '영국 일간 가디언'}.get(topic_ref['source'], topic_ref['source']) } 보도에 따르면'처럼 "
+                "그 보도가 출처임을 밝히고, 다른 기관·보고서의 것으로 돌리지 마라. 요약에 없는 기사 속 세부(인용·수치·인물 발언)를 "
+                "지어내지 마라. source_line은 빈 문자열로 둔다(코드가 채움). " + note).strip()
+        do_research = True
+    elif len(text) < 200:
         return jsonify({"error": "기사 텍스트가 너무 짧습니다 (200자 이상)."}), 400
 
     used_model = config.enforce_model(model or config.MODEL)
@@ -557,6 +604,7 @@ def api_generate():
         target=_run_generation,
         args=(job_id, text, category, note, used_model, do_research, "",
               data.get("images")),
+        kwargs={"topic_ref": topic_ref},
         daemon=True,
     ).start()
     return jsonify({"job": job_id})

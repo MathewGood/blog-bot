@@ -284,7 +284,7 @@
           <option value="tech">AI·테크</option>
           <option value="society">사회·문화</option>
         </select>
-        <button class="act" onclick="loadTopics()">NYT 글감 불러오기</button>
+        <button class="act" onclick="loadTopics()">글감 불러오기 (NYT·BBC·Guardian)</button>
         <button class="ghost" id="newsLoginBtn" onclick="newsLogin()">🔑 뉴스 로그인</button>
       </div>
       <p id="topicHint">기사를 고르고 "이 주제로 자동 작성"을 누르면 본문을 가져와 바로 글을 만듭니다.
@@ -868,8 +868,8 @@ async function loadTopics() {
   window._topics = items;  // 요약을 useTopic에서 쓰기 위해 보관
   $("#topicList").innerHTML = items.map((t, i) => `
     <div class="card">
-      <div class="topic-title">${t.title}</div>
-      <p>${t.summary}</p>
+      <div class="topic-title"><span class="badge">${t.source || "NYT"}</span> ${t.title}</div>
+      <p>${t.summary}</p>${t.summary_only ? '<p class="muted" style="font-size:12px">제목·요약으로 주제만 잡고 공개 자료 조사로 작성합니다 (기사 본문은 가져오지 않음)</p>' : ''}
       <div class="row">
         <a href="${t.link}" target="blogbotArticle">기사 열기 ↗</a>
         <button class="act" onclick="useTopic(${i}, this)">이 주제로 자동 작성 →</button>
@@ -909,7 +909,12 @@ async function useTopic(idx, btn) {
   };
 
   try {
-    if (extensionReady) {
+    if (t.summary_only) {
+      // BBC·Guardian: 본문을 가져오지 않고 제목·요약 + 공개 자료 조사로 작성
+      setBtn("글 생성 중...");
+      await startGen({ summary_only: true, topic: { source: t.source, title: rssTitle, summary, link: url },
+                       category: cat, model, note, research: true });
+    } else if (extensionReady) {
       setBtn("확장 처리 중...");
       const r = await callExtension({ url, category: cat, model, note });
       if (!r.ok) throw new Error(r.error || "확장 처리 실패");

@@ -296,6 +296,21 @@ NEWS_PROFILE_DIR = ROOT / ".news_profile"
 CATEGORIES = {"economy": "경제", "history": "역사", "life": "라이프",
               "tech": "AI·테크", "society": "사회·문화"}
 
+# 글감 목록에 함께 보여 줄 BBC·Guardian RSS (2026-12-20 사용자 결정).
+# 두 곳 모두 robots.txt로 AI의 기사 수집을 거부하므로 본문은 가져오지 않는다 —
+# RSS로 공식 배포되는 제목·요약만 쓰고, 글은 공개 자료 조사로 채운다. (역사는 맞는 피드가 없어 NYT만)
+EXTRA_FEEDS = {
+    "life": [("BBC", "https://feeds.bbci.co.uk/news/health/rss.xml"),
+             ("Guardian", "https://www.theguardian.com/lifeandstyle/rss")],
+    "economy": [("BBC", "https://feeds.bbci.co.uk/news/business/rss.xml"),
+                ("Guardian", "https://www.theguardian.com/business/rss")],
+    "tech": [("BBC", "https://feeds.bbci.co.uk/news/technology/rss.xml"),
+             ("Guardian", "https://www.theguardian.com/technology/rss")],
+    "society": [("BBC", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+                ("Guardian", "https://www.theguardian.com/society/rss")],
+}
+EXTRA_FEED_LIMIT = 6   # 출처별로 보여 줄 편수
+
 # 글감 수집용 뉴욕타임스 RSS 피드 (헤드라인·요약은 무료 공개)
 NYT_FEEDS = {
     "life": [
