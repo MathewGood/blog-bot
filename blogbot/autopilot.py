@@ -60,9 +60,10 @@ def _load_state() -> dict:
         return {"used": []}
 
 
-def _remember(query: str, title: str):
+def _remember(query: str, title: str, trend: str = "", draft: str = ""):
     st = _load_state()
-    st.setdefault("used", []).append({"query": query, "title": title, "at": int(time.time())})
+    st.setdefault("used", []).append({"query": query, "title": title, "trend": trend, "draft": draft,
+                                      "at": int(time.time())})
     st["used"] = st["used"][-300:]
     try:
         STATE_FILE.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -76,7 +77,7 @@ def _norm(s: str) -> str:
 
 def used_titles(limit: int = 60) -> list:
     """이미 쓴 글 제목·소재 (중복 소재 방지용)."""
-    out = [u.get("title") or u.get("query") or "" for u in _load_state().get("used", [])]
+    out = [u.get("title") or u.get("query") or "" for u in reversed(_load_state().get("used", []))]
     try:
         for d in sorted(config.DRAFTS_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)[:80]:
             pj = d / "post.json"
@@ -91,6 +92,120 @@ def used_titles(limit: int = 60) -> list:
             seen.add(k)
             uniq.append(t)
     return uniq[:limit]
+
+
+RECENT_DAYS = 2   # 이 기간에 블로그에 발행(·예약)된 글과 같은 글감은 고르지 않는다 (2026-12-20 사용자 지정)
+
+
+def recent_published(days: int = RECENT_DAYS) -> list:
+    """최근 days일 동안 블로그에 발행됐거나 예약된 글 → [{"title", "query", "trend"}].
+
+    ① blogbot 초안 중 발행 기록(published.json)·예약 기록(reserved.json, 앞으로 나갈 예약 포함)이 기간 안인 것
+    ② 네이버 블로그 공개 글 RSS에서 기간 안에 올라온 글 (blogbot 밖에서 직접 쓴 글까지)
+    자동 예약 기록(autopilot_state)에서 같은 글의 주제문·트렌드 키워드를 찾아 붙인다."""
+    import html as htmllib
+    from email.utils import parsedate_to_datetime
+
+    since = time.time() - days * 86400
+    since_s = dt.datetime.fromtimestamp(since).strftime("%Y-%m-%d %H:%M")
+    used = _load_state().get("used", [])
+    by_title = {_norm(u.get("title", "")): u for u in used if u.get("title")}
+    by_draft = {u.get("draft"): u for u in used if u.get("draft")}
+    out, seen = [], set()
+
+    def add(title, draft=""):
+        k = _norm(title)
+        if not k or k in seen:
+            return
+        seen.add(k)
+        u = by_draft.get(draft) or by_title.get(k) or {}
+        out.append({"title": title, "query": u.get("query", ""), "trend": u.get("trend", "")})
+
+    try:
+        for d in config.DRAFTS_DIR.iterdir():
+            if d.stat().st_mtime < since - 3 * 86400:    # 오래된 초안은 건너뜀 (빠르게)
+                continue
+            hit = False
+            try:
+                pub = json.loads((d / "published.json").read_text(encoding="utf-8"))
+                hit = float(pub.get("at", 0)) >= since
+            except Exception:
+                pass
+            try:
+                res = json.loads((d / "reserved.json").read_text(encoding="utf-8"))
+                hit = hit or str(res.get("at", "")) >= since_s
+            except Exception:
+                pass
+            if hit:
+                try:
+                    add(json.loads((d / "post.json").read_text(encoding="utf-8")).get("title", ""), d.name)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    try:
+        import requests
+
+        r = requests.get(f"https://rss.blog.naver.com/{config.NAVER_BLOG_ID}.xml", timeout=10)
+        r.encoding = "utf-8"
+        strip = lambda s: htmllib.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", s)).strip()
+        for t, date in re.findall(r"<item>.*?<title>(.*?)</title>.*?<pubDate>(.*?)</pubDate>", r.text, re.S):
+            try:
+                if parsedate_to_datetime(strip(date)).timestamp() >= since:
+                    add(strip(t))
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return out
+
+
+def drop_recent_dups(items: list, recent: list, log=None, label: str = "") -> list:
+    """고른 소재 중 최근 발행 글과 '같은 글감'인 것을 뺀다.
+    1차: 글자 유사도(주제문·트렌드 키워드 vs 최근 글 제목·주제문·키워드) / 2차: AI가 같은 이슈인지 판정.
+    AI 판정이 실패하면 1차 결과만 쓴다."""
+    log = log or _log
+    if not items or not recent:
+        return items
+    refs = [x for r in recent for x in (r["title"], r.get("query"), r.get("trend")) if x]
+    keep, dropped = [], []
+    for it in items:
+        # 짧은 키워드(예: '금리', 'LP')는 아무 제목에나 들어 있어 글자 검사에서 빼고 AI 판정에 맡긴다
+        tr = it.get("trend") or ""
+        if _too_similar(it["query"], refs) or (len(_norm(tr)) >= 4 and _too_similar(tr, refs)):
+            dropped.append((it, "제목·키워드 유사"))
+        else:
+            keep.append(it)
+    if keep:
+        from . import research
+
+        rec_lines = "\n".join(f"{j}. {r['title']}" + (f" (키워드: {r['trend']})" if r.get("trend") else "")
+                               for j, r in enumerate(recent[:80]))
+        cand_lines = "\n".join(f"{i}. {it['query']}" + (f" (키워드: {it['trend']})" if it.get("trend") else "")
+                                for i, it in enumerate(keep))
+        prompt = ("한국 블로그 편집장으로서 중복 글감을 걸러라.\n"
+                  f"[최근 {RECENT_DAYS}일 동안 이미 발행·예약한 글]\n{rec_lines}\n\n[새로 쓰려는 소재]\n{cand_lines}\n\n"
+                  "새 소재 중 이미 발행한 글과 **같은 글감**인 것을 골라라. 같은 글감이란 같은 뉴스 이슈·같은 사건·같은 "
+                  "핵심 대상(같은 제도 개편, 같은 회사의 같은 일, 같은 트렌드 키워드)을 다루는 것이다. 관점이나 제목이 달라도 "
+                  "같은 이슈면 중복이다. 주제 유형만 같고 대상·사건이 다르면 중복이 아니다 — 예: 'LG에너지솔루션 해킹'과 "
+                  "'실업급여 시스템 해킹'은 서로 다른 사건이라 중복 아님, '로또 1등 실수령액'과 '로또 당첨금 세금 계산'은 "
+                  "같은 글감이라 중복. 확실할 때만 중복으로 골라라.\n"
+                  'JSON만 출력: {"dup":[{"i":새 소재 번호,"with":이미 발행한 글 번호}]}')
+        try:
+            text = research.ask_json(prompt, max_tokens=1500, timeout=90)
+            m = re.search(r"\{.*\}", text, re.S)
+            dup = {}
+            for d in (json.loads(m.group(0)).get("dup", []) if m else []):
+                if isinstance(d, dict) and isinstance(d.get("i"), int) and 0 <= d["i"] < len(keep):
+                    w = d.get("with")
+                    dup[d["i"]] = recent[w]["title"] if isinstance(w, int) and 0 <= w < len(recent) else ""
+            dropped += [(it, f"같은 글감: {dup[i][:30]}") for i, it in enumerate(keep) if i in dup]
+            keep = [it for i, it in enumerate(keep) if i not in dup]
+        except Exception as ex:
+            log(f"  · 중복 글감 AI 판정 실패({str(ex)[:50]}) — 글자 유사도 검사만 적용")
+    for it, why in dropped:
+        log(f"  · {label}최근 {RECENT_DAYS}일 발행 글과 겹쳐 제외: {it['query'][:40]} ({why})")
+    return keep
 
 
 def _too_similar(query: str, used: list) -> bool:
@@ -310,7 +425,8 @@ def _nyt_candidates(cats: list, log, wide: bool = False) -> list:
     return [c for c in out if c["title"]]
 
 
-def _pick(cands: list, used: list, cats: list, want: int, audience: str, kind: str, eager: bool = False) -> list:
+def _pick(cands: list, used: list, cats: list, want: int, audience: str, kind: str, eager: bool = False,
+          recent: list = None) -> list:
     """Kimi가 독자에게 맞는 소재를 주제문으로 고른다. kind: 'trend' | 'nyt'."""
     from . import research
 
@@ -345,8 +461,11 @@ def _pick(cands: list, used: list, cats: list, want: int, audience: str, kind: s
         key = "title"
     prompt = (
         f"당신은 한국 네이버 블로그 편집장이다. 독자는 {who}이다.\n{head}\n"
-        "아래 '이미 쓴 글'과 겹치지 마라.\n"
-        f"분야 키: {cat_names}.\n\n[후보]\n{lines}\n\n[이미 쓴 글]\n" + "\n".join(f"- {t}" for t in used[:40]) +
+        "아래 '이미 쓴 글'과 겹치지 마라. 특히 '최근 발행 글'과 같은 이슈·같은 키워드는 관점을 바꿔도 고르지 마라.\n"
+        f"분야 키: {cat_names}.\n\n[후보]\n{lines}\n\n"
+        + (f"[최근 {RECENT_DAYS}일 발행·예약 글 — 같은 글감 금지]\n" + "\n".join(f"- {r['title']}" for r in (recent or [])[:80]) + "\n\n"
+           if recent else "")
+        + "[이미 쓴 글]\n" + "\n".join(f"- {t}" for t in used[:40]) +
         '\n\nJSON만 출력: {"topics":[{"trend":"원래 키워드 또는 기사 제목","category":"분야키","query":"주제문",'
         '"angle":"돈과 자본의 흐름 관점 한 줄(누가 얻고 누가 지불하나, 돈이 어디로 가는가)"}]}')
     text = research.ask_json(prompt, max_tokens=3000, timeout=120)
@@ -394,6 +513,9 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
     log = log or _log
     cats = [c for c in categories if c in config.CATEGORIES] or list(config.CATEGORIES)
     used, seen_q = used_titles(), []
+    recent = [] if only_stories else recent_published()
+    if not only_stories:
+        log(f"최근 {RECENT_DAYS}일 발행·예약 글 {len(recent)}편과 같은 글감은 고르지 않습니다")
     trend_n, nyt_n = split_counts(n)
     # 독자 사연은 트렌드·NYT 소재가 모자랄 때만 쓴다 (아래에서 부족분만 채움)
     from . import pann_feed, stories
@@ -458,8 +580,9 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
                     return v
             return SRC_GOOGLE
 
-        picked["KR"] = _clean(_pick(pool, used, cats, trend_n + PICK_SPARE, audience, "trend", eager=True),
-                              cats, used, seen_q, kr_label)
+        picked["KR"] = drop_recent_dups(
+            _clean(_pick(pool, used, cats, trend_n + PICK_SPARE, audience, "trend", eager=True, recent=recent),
+                   cats, used, seen_q, kr_label), recent, log, "한국 트렌드: ")
         n_src = {x: sum(1 for p_ in picked["KR"] if p_["source"] == x) for x in (SRC_BOTH, SRC_GOOGLE, SRC_DAUM)}
         log("  · 한국 소재 출처: " + ", ".join(f"{k} {v}개" for k, v in n_src.items()))
         lack = trend_n - len(picked["KR"])
@@ -472,8 +595,9 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
                 log(f"  · 구글 트렌드({FOREIGN_GEOS[geo]}) 실패({str(ex)[:50]}) — 건너뜁니다")
                 continue
             if cands:
-                picked[geo] = _clean(_pick(cands, used, cats, lack + 2, audience, "trend"),
-                                     cats, used, seen_q, SRC_FOREIGN[geo])
+                picked[geo] = drop_recent_dups(
+                    _clean(_pick(cands, used, cats, lack + 2, audience, "trend", recent=recent),
+                           cats, used, seen_q, SRC_FOREIGN[geo]), recent, log, f"{GEO_LABEL[geo]} 트렌드: ")
                 lack -= len(picked[geo])
         mains, room = {}, trend_n
         for g in GEO_ORDER:
@@ -496,9 +620,10 @@ def discover_topics(n: int, categories: list, audience: str = "women", fill: boo
     nyt_items = []
     if nyt_n or nyt_extra:
         try:
-            nyt_items = _clean(_pick(_nyt_candidates(cats, log, wide=True), used, cats,
-                                     nyt_n + nyt_extra + PICK_SPARE, audience, "nyt"),
-                               cats, used, seen_q, SRC_NYT)
+            nyt_items = drop_recent_dups(
+                _clean(_pick(_nyt_candidates(cats, log, wide=True), used, cats,
+                             nyt_n + nyt_extra + PICK_SPARE, audience, "nyt", recent=recent),
+                       cats, used, seen_q, SRC_NYT), recent, log, "NYT: ")
         except Exception as ex:
             log(f"  · NYT 소재 선별 실패({str(ex)[:70]}) — NYT 글은 건너뜁니다")
 
@@ -637,7 +762,7 @@ def _produce(items, spare, generate_fn, q: queue.Queue, audience="women"):
                     title = json.loads((config.DRAFTS_DIR / draft / "post.json").read_text(encoding="utf-8")).get("title", "")
                 except Exception:
                     pass
-                _remember(item["query"], title)
+                _remember(item["query"], title, item.get("trend", ""), draft)
                 if item.get("story_id"):
                     from . import stories
                     stories.remove(item["story_id"])  # 글이 만들어진 사연은 대기열에서 뺀다
