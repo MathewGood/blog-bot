@@ -140,9 +140,9 @@ OPENAI_PROMPT_MODEL = os.getenv("OPENAI_PROMPT_MODEL", "gpt-5.6-luna")
 OPENAI_IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2.5-flare")
 OPENAI_IMAGE_QUALITY = os.getenv("OPENAI_IMAGE_QUALITY", "medium")
 OPENAI_IMAGE_SIZE = os.getenv("OPENAI_IMAGE_SIZE", "1536x1024")
-# 글 끝에 'AI 생성 이미지 포함' 고지 한 줄을 넣는다(캡션에는 출처를 쓰지 않음, 2026-10-26 결정).
-# 인공지능기본법 제31조(생성형 AI 결과물 표시) 취지 — 끄려면 .env에 AI_IMAGE_NOTICE=0
-AI_IMAGE_NOTICE = os.getenv("AI_IMAGE_NOTICE", "1") != "0"
+# 글 끝 'AI로 생성한 이미지' 고지 한 줄 — 2026-12-20 사용자 결정으로 기본 끔(2026-10-26부터 넣어 왔음).
+# 다시 넣으려면 .env에 AI_IMAGE_NOTICE=1
+AI_IMAGE_NOTICE = os.getenv("AI_IMAGE_NOTICE", "0") == "1"
 AI_NOTICE_TEXT = "※ 이 글의 사진은 AI로 생성한 이미지입니다."
 # 역사 글은 위키미디어 공용의 실제 유물·회화·지도를 먼저 쓴다 (무료). 끄려면 .env에 0.
 HISTORY_USE_WIKIMEDIA = os.getenv("HISTORY_USE_WIKIMEDIA", "1") != "0"
