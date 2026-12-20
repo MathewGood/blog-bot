@@ -123,6 +123,10 @@ class PublishCancelled(Exception):
     pass
 
 
+class EditorNotReady(RuntimeError):
+    """글쓰기 화면이 열리기 전(제목 입력 전)에 실패 — 네이버에 아무것도 입력되지 않아 다시 시도해도 중복이 생기지 않는다."""
+
+
 def request_cancel():
     """진행 중인 publish()에 종료를 요청한다 (다음 확인 지점에서 창을 정상적으로 닫음)."""
     _cancel.set()
@@ -666,6 +670,61 @@ def _published_url_from_rss(title: str, since: float):
     return None
 
 
+def find_on_naver(title: str) -> "str | None":
+    """같은 제목의 글이 네이버에 있는지 확인한다 (예약 재시도 전 중복 방지용).
+
+    'published'(공개 글 RSS에 있음) | 'reserved'(에디터의 '예약 발행' 목록에 있음) | 'absent'(어디에도 없음)
+    | None(확인 불가 — 이 경우 재시도하지 않는다). 아무것도 입력·저장하지 않는 읽기 전용 확인이다.
+    """
+    import html as htmllib
+
+    import requests
+    from playwright.sync_api import sync_playwright
+
+    norm = lambda s: re.sub(r"\s+", " ", htmllib.unescape(s or "")).strip()
+    want = norm(title)
+    try:
+        r = requests.get(f"https://rss.blog.naver.com/{config.NAVER_BLOG_ID}.xml", timeout=10)
+        r.encoding = "utf-8"
+        rss = [norm(re.sub(r"<!\[CDATA\[|\]\]>", "", t))
+               for t in re.findall(r"<item>.*?<title>(.*?)</title>", r.text, re.S)]
+        if want in rss:
+            return "published"
+    except Exception:
+        return None
+    try:
+        with sync_playwright() as p:
+            ctx = _launch(p, headless=True)
+            try:
+                page = ctx.new_page()
+                page.goto(f"https://blog.naver.com/{config.NAVER_BLOG_ID}?Redirect=Write")
+                page.wait_for_load_state("networkidle")
+                frame = page.frame(name="mainFrame") or page.main_frame
+                try:
+                    frame.locator(".se-popup-button-cancel").click(timeout=4000)
+                except Exception:
+                    pass
+                n = _reserve_count(frame)
+                if n is None:
+                    return None
+                if n == 0:
+                    return "absent"
+                # '예약 발행 N건' 목록 열기 → 제목·시각만 읽는다 (목록의 삭제 버튼은 건드리지 않음)
+                frame.locator("button[data-click-area='tpb*t.schedule']").first.click(timeout=8000)
+                time.sleep(2)
+                text = norm(frame.locator("[class*='popup_content']").first.inner_text(timeout=5000))
+                if want in text:
+                    return "reserved"
+                total = re.search(r"총\s*(\d+)\s*개", text)
+                shown = len(re.findall(r"\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}", text))
+                # 목록이 전부 보일 때만 '없음'으로 확정 (일부만 보이면 확인 불가)
+                return "absent" if total and shown >= int(total.group(1)) else None
+            finally:
+                ctx.close()
+    except Exception:
+        return None
+
+
 def _record_published(draft_dir: Path, url: str):
     """초안 폴더에 발행 기록을 남긴다 (중복 발행 방지·미리보기에 '발행됨' 표시용)."""
     try:
@@ -911,7 +970,10 @@ def publish(draft_dir: Path, auto_publish: bool = False, wait_min: int = 15, log
     _cancel.clear()
     result = "ok"
     with sync_playwright() as p:
-        ctx = _launch(p)
+        try:
+            ctx = _launch(p)
+        except Exception as e:
+            raise EditorNotReady(f"브라우저를 열지 못함: {str(e)[:100]}") from e
         try:
             _publish_in(ctx, page_title=title, post=post, draft_dir=draft_dir,
                         auto_publish=auto_publish, wait_min=wait_min, _emit=_emit,
@@ -936,27 +998,33 @@ def _publish_in(ctx, page_title, post, draft_dir, auto_publish, wait_min, _emit,
         sys.exit(LOGIN_HELP)
 
     _emit("✓ 네이버 로그인 확인 — 글쓰기 화면 여는 중...")
-    page = ctx.new_page()
-    page.goto(f"https://blog.naver.com/{config.NAVER_BLOG_ID}?Redirect=Write")
-    page.wait_for_load_state("networkidle")
-
-    # 글쓰기 에디터는 mainFrame iframe 안에 있을 수도, 최상위일 수도 있다
-    frame = page.frame(name="mainFrame") or page.main_frame
-
-    # "작성 중인 글이 있습니다" 팝업 → 취소(새 글)
+    # 여기서 제목 칸을 누르기 전까지의 실패는 네이버에 아무것도 입력되지 않은 상태다 → 재시도 안전
     try:
-        frame.locator(".se-popup-button-cancel").click(timeout=4000)
-    except Exception:
-        pass
-    # 도움말 패널 닫기
-    try:
-        frame.locator(".se-help-panel-close-button").click(timeout=2500)
-    except Exception:
-        pass
+        page = ctx.new_page()
+        page.goto(f"https://blog.naver.com/{config.NAVER_BLOG_ID}?Redirect=Write")
+        page.wait_for_load_state("networkidle")
+
+        # 글쓰기 에디터는 mainFrame iframe 안에 있을 수도, 최상위일 수도 있다
+        frame = page.frame(name="mainFrame") or page.main_frame
+
+        # "작성 중인 글이 있습니다" 팝업 → 취소(새 글)
+        try:
+            frame.locator(".se-popup-button-cancel").click(timeout=4000)
+        except Exception:
+            pass
+        # 도움말 패널 닫기
+        try:
+            frame.locator(".se-help-panel-close-button").click(timeout=2500)
+        except Exception:
+            pass
+        frame.locator(".se-title-text").click()
+    except PublishCancelled:
+        raise
+    except Exception as e:
+        raise EditorNotReady(f"글쓰기 화면을 열지 못함: {str(e)[:100]}") from e
 
     # 제목 입력
     _emit(f"✍ 제목 입력: {title}")
-    frame.locator(".se-title-text").click()
     page.keyboard.type(title, delay=15)
 
     # 본문 영역으로 이동
@@ -1093,7 +1161,7 @@ def _publish_in(ctx, page_title, post, draft_dir, auto_publish, wait_min, _emit,
             _record_reserved(draft_dir, reserve_at, ok)
             _emit(f"✓ 예약 발행 등록 완료: {reserve_at:%m/%d %H:%M}" if ok else
                   f"⚠ 예약 등록을 화면에서 확인하지 못했습니다 ({reserve_at:%m/%d %H:%M}) — "
-                  "블로그의 '예약 발행' 목록을 확인하세요 (중복 방지를 위해 재시도하지 않음)")
+                  "네이버 예약 목록에서 등록 여부를 확인합니다")
             return
         _emit("🚀 발행 버튼 누르는 중...")
         confirm.click()

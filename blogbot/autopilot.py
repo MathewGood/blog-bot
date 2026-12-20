@@ -689,4 +689,4 @@ def _consume(items, publish_fn, q: queue.Queue, interval, t0):
             _log(f"[{item['i'] + 1}] ✓ 예약 완료 {slot:%m/%d %H:%M} — {item['title'][:30]}")
         except Exception as e:
             _set(item, status="예약실패", error=str(e)[:160])
-            _log(f"[{item['i'] + 1}] ✗ 예약 실패: {str(e)[:120]} (중복 방지를 위해 재시도하지 않음)")
+            _log(f"[{item['i'] + 1}] ✗ 예약 실패: {str(e)[:120]} (자동 재시도 후에도 실패 — Mac 알림을 남겼습니다. 초안은 ③에 그대로 있음)")

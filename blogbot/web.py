@@ -1426,45 +1426,105 @@ def _autopilot_generate(query: str, category: str, angle: str, used_model: str, 
     return draft
 
 
+def _notify_mac(title: str, msg: str):
+    """Mac 알림 센터에 알림을 띄운다 (실패해도 무시)."""
+    import subprocess
+
+    clean = lambda s: str(s).replace("\\", " ").replace('"', "'").replace("\n", " ")[:200]
+    try:
+        subprocess.run(["osascript", "-e", f'display notification "{clean(msg)}" with title "{clean(title)}"'],
+                       timeout=10, capture_output=True)
+    except Exception:
+        pass
+
+
 def _autopilot_publish(draft_name: str, slot):
-    """예약 발행 등록. 잠금을 기다리는 사이 시각이 임박하면 가장 가까운 유효 격자로 미룬다."""
+    """예약 발행 등록. 잠금을 기다리는 사이 시각이 임박하면 가장 가까운 유효 격자로 미룬다.
+
+    자동 재시도(각 1회):
+    - 글쓰기 화면이 열리기 전 실패(EditorNotReady) → 네이버에 입력된 게 없으므로 브라우저를 다시 열어 재시도
+    - 그 뒤 단계 실패(입력 중 오류·예약 확인 실패) → 네이버 예약 목록·공개 글에 같은 제목이 '없다'고 확인될 때만 재시도
+      (있으면 성공으로 처리, 확인이 안 되면 중복 방지를 위해 재시도하지 않음)
+    끝내 실패하면 실행 현황 로그와 Mac 알림으로 알린다.
+    """
     import datetime as _dt
     from . import autopilot, naver
 
     draft_dir = config.DRAFTS_DIR / draft_name
     cat_id, topic = _resolve_publish_target(draft_dir, None, None)
+    title = json.loads((draft_dir / "post.json").read_text(encoding="utf-8")).get("title", draft_name)
     job_id = _new_job("publish")
-    for attempt in (1, 2):
+    pre_retried = post_retried = False
+    cancels = 0
+
+    def _fail(msg: str):
+        _log(job_id, f"✗ 실패: {msg}")
+        _finish(job_id, "error")
+        _notify_mac("blogbot 예약 발행 실패", f"{title[:40]} — {msg[:120]}")
+        return RuntimeError(msg)
+
+    while True:
         # 사용자가 직접 발행 중이면 취소시키지 않고 끝나길 기다린다
         if not _publish_lock.acquire(timeout=1800):
-            _finish(job_id, "error")
-            raise RuntimeError("발행 창이 오래 사용 중이라 대기 시간을 넘겼습니다.")
+            raise _fail("발행 창이 오래 사용 중이라 대기 시간을 넘겼습니다.")
+        retry_note = None
         try:
             floor = _dt.datetime.now() + _dt.timedelta(minutes=autopilot.MIN_LEAD_MIN - 3)
             if slot < floor:
                 slot = autopilot.ceil_grid(floor + _dt.timedelta(minutes=3))
             if not naver.session_status()["ok"]:
-                raise RuntimeError(naver.LOGIN_HELP)
+                raise _fail(naver.LOGIN_HELP)
             _log(job_id, f"예약 발행 등록: {slot:%m/%d %H:%M}")
             out = {}
-            res = naver.publish(draft_dir, auto_publish=True, log=lambda m: _log(job_id, m),
-                                category_id=cat_id, topic=topic, reserve_at=slot, reserve_out=out)
-            slot = out.get("at", slot)
+            try:
+                res = naver.publish(draft_dir, auto_publish=True, log=lambda m: _log(job_id, m),
+                                    category_id=cat_id, topic=topic, reserve_at=slot, reserve_out=out)
+                slot = out.get("at", slot)
+                if res != "cancelled" and not (naver.reserved_info(draft_dir) or {}).get("verified"):
+                    raise RuntimeError("예약 확정 후 화면에서 등록을 확인하지 못함")
+            except naver.EditorNotReady as e:
+                if pre_retried:
+                    raise _fail(f"{e} (브라우저를 다시 열어 재시도했지만 실패)")
+                pre_retried = True
+                retry_note = f"⚠ {e} — 네이버에 입력하기 전 단계라 브라우저를 다시 열어 한 번 더 시도합니다"
+            except (SystemExit, naver.PublishCancelled):
+                raise
+            except Exception as e:
+                _log(job_id, f"⚠ {str(e)[:120]} — 네이버 예약 목록에서 같은 글을 확인합니다")
+                where = naver.find_on_naver(title)
+                if where == "reserved":
+                    naver._record_reserved(draft_dir, slot, True)
+                    _log(job_id, "✓ 네이버 예약 목록에 이미 등록돼 있습니다 — 재시도하지 않고 완료 처리")
+                    res = "ok"
+                elif where == "published":
+                    raise _fail(f"{str(e)[:80]} / 같은 글이 이미 발행돼 있어 재시도하지 않음")
+                elif where == "absent" and not post_retried:
+                    post_retried = True
+                    (draft_dir / "reserved.json").unlink(missing_ok=True)   # 확인 안 된 예약 기록 정리
+                    retry_note = f"⚠ 네이버 예약 목록에 없음을 확인 — 한 번 더 시도합니다 ({str(e)[:60]})"
+                elif where == "absent":
+                    raise _fail(f"{str(e)[:100]} (예약 목록에 없음을 확인하고 재시도했지만 실패)")
+                else:
+                    raise _fail(f"{str(e)[:100]} / 네이버 예약 목록을 확인하지 못해 중복 방지를 위해 재시도하지 않음")
         except SystemExit as e:
-            _finish(job_id, "error")
-            raise RuntimeError(str(e))
-        except Exception as e:
-            _log(job_id, f"✗ 실패: {e}")
-            _finish(job_id, "error")
+            raise _fail(str(e))
+        except RuntimeError:
             raise
+        except Exception as e:
+            raise _fail(str(e)[:160])
         finally:
             _publish_lock.release()
+        if retry_note:
+            _log(job_id, retry_note)
+            time.sleep(5)
+            continue
         if res != "cancelled":
             _finish(job_id, "done", {"draft": draft_name, "reserved": slot.strftime("%Y-%m-%d %H:%M")})
             return slot
+        cancels += 1
+        if cancels >= 2:
+            raise _fail("발행이 두 번 취소되어 중단했습니다.")
         _log(job_id, "사용자의 다른 발행 요청으로 취소됨 — 다시 시도합니다")
-    _finish(job_id, "error")
-    raise RuntimeError("발행이 두 번 취소되어 중단했습니다.")
 
 
 @app.post("/api/autopilot")
