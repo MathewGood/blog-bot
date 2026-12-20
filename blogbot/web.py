@@ -1340,6 +1340,67 @@ def api_login():
     return jsonify({"job": job_id})
 
 
+def draft_title(draft_dir: Path) -> str:
+    try:
+        return json.loads((draft_dir / "post.json").read_text(encoding="utf-8")).get("title", draft_dir.name)
+    except Exception:
+        return draft_dir.name
+
+
+def _manual_publish_with_retry(job_id: str, draft_dir: Path, auto: bool, category_id, topic):
+    """③ 수동 발행의 자동 재시도 (2026-12-20 사용자 결정 — 자동 예약과 같은 원칙).
+
+    - 글쓰기 화면이 열리기 전 실패 → 네이버에 입력된 게 없으므로 브라우저를 다시 열어 1회 재시도 (두 방식 모두)
+    - 그 뒤 단계 실패:
+      · '에디터에만 입력'(사용자가 직접 발행) → 재시도하지 않는다 (사용자가 창을 닫았을 수도 있어 창을 다시 띄우지 않음)
+      · '바로 발행' → 네이버 반영이 늦을 수 있어 1분씩 두 번 확인한 뒤, 같은 제목이 '없을' 때만 1회 재시도.
+        이미 발행돼 있으면 발행 기록을 남기고 완료, 확인이 안 되면 중복 방지를 위해 재시도하지 않음
+    """
+    from . import naver
+
+    title = draft_title(draft_dir)
+    pre_retried = post_retried = False
+    while True:
+        _log(job_id, "브라우저를 열어 에디터에 입력합니다...")
+        started = time.time()
+        try:
+            return naver.publish(draft_dir, auto_publish=auto, log=lambda m: _log(job_id, m),
+                                 category_id=category_id, topic=topic)
+        except naver.EditorNotReady as e:
+            if pre_retried:
+                raise RuntimeError(f"{e} (브라우저를 다시 열어 재시도했지만 실패)")
+            pre_retried = True
+            _log(job_id, f"⚠ {e} — 네이버에 입력하기 전 단계라 브라우저를 다시 열어 한 번 더 시도합니다")
+            time.sleep(5)
+            continue
+        except Exception as e:
+            if not auto:
+                raise
+            if post_retried:
+                raise RuntimeError(f"{str(e)[:100]} (네이버에 없음을 확인하고 재시도했지만 실패)")
+            _log(job_id, f"⚠ {str(e)[:120]} — 네이버에 같은 글이 올라갔는지 확인합니다 (최대 2분)")
+            where = None
+            for _ in range(2):
+                if naver._cancel.wait(60):   # 기다리는 중 새 발행 요청이 오면 양보
+                    return "cancelled"
+                where = naver.find_on_naver(title)
+                if where != "absent":
+                    break
+            if where == "published":
+                url = naver._published_url_from_rss(title, started)
+                if url:
+                    naver._record_published(draft_dir, url)
+                _log(job_id, f"✓ 네이버에 이미 발행돼 있습니다{' — ' + url if url else ''} (재시도하지 않고 완료 처리)")
+                return "ok"
+            if where == "absent":
+                post_retried = True
+                _log(job_id, "⚠ 네이버에 같은 글이 없음을 확인 — 한 번 더 시도합니다")
+                continue
+            if where == "reserved":
+                raise RuntimeError(f"{str(e)[:100]} / 같은 제목이 예약 목록에 있어 재시도하지 않음")
+            raise RuntimeError(f"{str(e)[:100]} / 네이버 확인이 안 돼 중복 방지를 위해 재시도하지 않음")
+
+
 @app.post("/api/publish")
 def api_publish():
     data = request.get_json(force=True)
@@ -1383,18 +1444,18 @@ def api_publish():
                 _log(job_id, "✗ " + naver.LOGIN_HELP)
                 _finish(job_id, "error")
                 return
-            _log(job_id, "브라우저를 열어 에디터에 입력합니다...")
-            res = naver.publish(draft_dir, auto_publish=auto, log=lambda m: _log(job_id, m),
-                                category_id=category_id, topic=topic)
+            res = _manual_publish_with_retry(job_id, draft_dir, auto, category_id, topic)
             _log(job_id, "■ 취소됨 (새 요청으로 대체)" if res == "cancelled" else "✓ 완료")
             info = naver.published_info(draft_dir) or {}
             _finish(job_id, "done", {"draft": name, "url": info.get("url")})
         except SystemExit as e:
             _log(job_id, str(e))
             _finish(job_id, "error")
+            _notify_mac("blogbot 발행 실패", str(e)[:120])
         except Exception as e:
             _log(job_id, f"✗ 실패: {e}")
             _finish(job_id, "error")
+            _notify_mac("blogbot 발행 실패", f"{draft_title(draft_dir)[:40]} — {str(e)[:120]}")
         finally:
             _publish_lock.release()
 
